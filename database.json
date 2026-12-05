@@ -12211,6 +12211,137 @@
             "wkey1": "Firmiana",
             "wlen": 2
         },
+        "EP-711A": {
+            "identity": {
+                "head_id": [
+                    0,
+                    184,
+                    185,
+                    186,
+                    187,
+                    188,
+                    189,
+                    190,
+                    191,
+                    192,
+                    193,
+                    194,
+                    195,
+                    196,
+                    197,
+                    198,
+                    199,
+                    200,
+                    201,
+                    202,
+                    203,
+                    204,
+                    205,
+                    206,
+                    207
+                ]
+            },
+            "mem_high": 2047,
+            "pad_groups": [
+                {
+                    "addresses": [
+                        6,
+                        16,
+                        17,
+                        18,
+                        19
+                    ],
+                    "counters": [
+                        {
+                            "bytes": [
+                                16,
+                                17,
+                                {
+                                    "addr": 6,
+                                    "mask": 15,
+                                    "weight": 470
+                                }
+                            ],
+                            "desc": "Main Pad Counter",
+                            "max": 8450,
+                            "slot": 0
+                        },
+                        {
+                            "bytes": [
+                                18,
+                                19,
+                                {
+                                    "addr": 6,
+                                    "mask": 240,
+                                    "weight": 374
+                                }
+                            ],
+                            "desc": "Platen Pad Counter",
+                            "max": 3370,
+                            "slot": 1
+                        }
+                    ],
+                    "desc": "Main Pad Counter",
+                    "kind": "main",
+                    "reset": [
+                        0,
+                        0,
+                        0,
+                        0,
+                        0
+                    ]
+                },
+                {
+                    "addresses": [
+                        20,
+                        21,
+                        52,
+                        53,
+                        493
+                    ],
+                    "desc": "Platen Pad Counter",
+                    "kind": "platen",
+                    "reset": [
+                        0,
+                        0,
+                        94,
+                        94,
+                        0
+                    ]
+                }
+            ],
+            "report": [
+                {
+                    "addresses": [
+                        52
+                    ],
+                    "key": "maintenance_required_level_main"
+                },
+                {
+                    "addresses": [
+                        53
+                    ],
+                    "key": "maintenance_required_level_platen"
+                }
+            ],
+            "rkey": 1320,
+            "rlen": 2,
+            "serial": [
+                216,
+                217,
+                218,
+                219,
+                220,
+                221,
+                222,
+                223,
+                224,
+                225
+            ],
+            "wkey": "Mfvdpkvn",
+            "wkey1": "Leucojum",
+            "wlen": 2
+        },
         "EP-775A": {
             "aliases": [
                 "EP775"

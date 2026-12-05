@@ -25,6 +25,8 @@ namespace ewr::cli {
             { "ink_replacement_cleaning_counter", "Cleanings after an ink change" },
             { "maintenance_box_replacement_counter", "Maintenance box changes" },
             { "total_print_cd_r_counter", "CDs/DVDs printed" },
+            { "maintenance_required_level_main", "Main pad's trip level" },
+            { "maintenance_required_level_platen", "Borderless pad's trip level" },
         };
 
         for (const auto& label : kLabels)

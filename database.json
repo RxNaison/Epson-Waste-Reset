@@ -12310,6 +12310,20 @@
                     ]
                 }
             ],
+            "report": [
+                {
+                    "addresses": [
+                        52
+                    ],
+                    "key": "maintenance_required_level_main"
+                },
+                {
+                    "addresses": [
+                        53
+                    ],
+                    "key": "maintenance_required_level_platen"
+                }
+            ],
             "rkey": 1320,
             "rlen": 2,
             "serial": [

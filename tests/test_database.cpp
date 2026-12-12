@@ -1521,3 +1521,50 @@ void test_database_refuses_write_numbers_that_do_not_fit()
     CHECK((good.GetAllResetValues() == std::vector<uint8_t>{ 0x00, 0x00 }));
     CHECK(good.close_ops.size() == 1 && good.close_ops[0].or_mask == 0x00);
 }
+
+// ez-reset lists a report counter's registers most significant first; EWR
+// reads every byte list least significant first. Copied as listed, an
+// EP-711A's print pass counter read 4,117,694,208 and fell after a nozzle
+// check; reversed, its dumps read 487,413 -> 487,447 (#82, #84). Pins the
+// XP-7100 family's lists in the order the dumps confirm.
+void test_database_report_counters_read_lowest_byte_first()
+{
+    std::cout << "[TEST] test_database_report_counters_read_lowest_byte_first" << std::endl;
+    ewr::Database gen;
+    bool loaded = gen.Load("database.json");
+    CHECK(loaded);
+    if (!loaded)
+        return;
+
+    bool found = false;
+    for (const auto& m : gen.Models())
+    {
+        if (m.name != "XP-7100")
+            continue;
+        found = true;
+
+        bool pass = false, pages = false, scans = false;
+        for (const auto& r : m.report)
+        {
+            if (r.key == "total_print_pass_counter")
+                pass = (r.addresses == std::vector<uint16_t>{ 96, 97, 98, 99 });
+            if (r.key == "total_print_page_counter_front_feed_lower")
+                pages = (r.addresses == std::vector<uint16_t>{ 693, 694, 695, 696 });
+            if (r.key == "total_scan_counter")
+                scans = (r.addresses == std::vector<uint16_t>{ 450, 451, 452, 453 });
+        }
+        CHECK(pass);
+        CHECK(pages);
+        CHECK(scans);
+        CHECK((m.first_use == std::vector<uint16_t>{ 8, 9 }));
+
+        bool fatalOk = false;
+        for (const auto& f : m.fatal)
+        {
+            if (f.kind == "printer" && f.slot == 1)
+                fatalOk = (f.addresses == std::vector<uint16_t>{ 630, 631 });
+        }
+        CHECK(fatalOk);
+    }
+    CHECK(found);
+}

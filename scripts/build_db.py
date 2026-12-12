@@ -396,7 +396,11 @@ def _parse_report(info_el, notes, spec_name):
 
     Returns (report, first_use, fatal). Only entries read by plain
     registers are kept; the newer 'directive' reads use other commands.
-    Registers are listed least significant first, as the waste counters are.
+    ez-reset lists these registers most significant first ("0x63 0x62 0x61
+    0x60"), unlike its waste counters, so they are reversed here: EWR reads
+    every byte list least significant first. Copied as listed, an EP-711A's
+    print pass counter read 4,117,694,208 and fell to 393,217,792 after a
+    nozzle check; reversed, it read 487,413 and rose to 487,447 (#82, #84).
     """
     report, first_use, fatal = [], [], []
     rep = info_el.find("report") if info_el is not None else None
@@ -404,7 +408,7 @@ def _parse_report(info_el, notes, spec_name):
         return report, first_use, fatal
 
     for item in rep:
-        regs = _addresses(item.find("registers"))
+        regs = _addresses(item.find("registers"))[::-1]
         if not regs:
             continue
         name = (item.findtext("name") or "").strip()

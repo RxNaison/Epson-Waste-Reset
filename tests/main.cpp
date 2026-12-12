@@ -17,6 +17,7 @@ void test_updater_prerelease_ordering();
 void test_updater_release_response_parsing();
 void test_updater_database_payload_validation();
 void test_database_carries_no_recovery_channel();
+void test_database_report_counters_read_lowest_byte_first();
 void test_generator_local_db();
 void test_database_integrity();
 void test_database_maintenance_facts();
@@ -255,6 +256,7 @@ int main()
     test_updater_release_response_parsing();
     test_updater_database_payload_validation();
     test_database_carries_no_recovery_channel();
+    test_database_report_counters_read_lowest_byte_first();
     test_generator_local_db();
     test_database_integrity();
     test_database_maintenance_facts();

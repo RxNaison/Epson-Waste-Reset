@@ -83,7 +83,7 @@ SOURCE_URLS = {
 
 SOURCE_ORDER = ("reinkpy", "ezreset", "reink", "gutenprint")
 
-WRITE_PATH_FIELDS = ("rkey", "wkey", "wkey1", "rlen", "wlen", "mem_high", "addresses", "reset", "ink_groups")
+WRITE_PATH_FIELDS = ("rkey", "wkey", "wkey1", "rlen", "wlen", "mem_high", "addresses", "reset", "ink_groups", "close")
 
 
 _NOISE_WORDS = ("EPSON", "STYLUS", "PHOTO", "COLOR", "COLOUR", "SERIES")
@@ -1193,6 +1193,14 @@ def expand(payload):
     return out
 
 
+def _written_bytes(entry):
+    """What a reset writes, in order: the groups decide it when there are any."""
+    groups = entry.get("pad_groups")
+    if groups:
+        return [(g.get("addresses"), g.get("reset")) for g in groups]
+    return [(entry.get("addresses"), entry.get("reset"))]
+
+
 def diff_summary(old, new_db):
     old = expand(old)
     if not isinstance(old, dict) or not old:
@@ -1206,7 +1214,8 @@ def diff_summary(old, new_db):
         if fields:
             changed[m] = fields
     wp = sorted(m for m, fs in changed.items()
-                if any(f in WRITE_PATH_FIELDS for f in fs))
+                if any(f in WRITE_PATH_FIELDS for f in fs)
+                or _written_bytes(old[m]) != _written_bytes(new_db[m]))
     lines = [f"vs existing output: +{len(added)} / -{len(removed)} models, {len(changed)} entries changed"]
     if wp:
         shown = ", ".join(wp[:10]) + (" ..." if len(wp) > 10 else "")
@@ -1214,6 +1223,10 @@ def diff_summary(old, new_db):
     else:
         lines.append("write-path fields changed on 0 models")
     return lines
+
+
+class UnreadableDatabase(Exception):
+    """The committed database.json cannot be the curated layer as it stands."""
 
 
 def load_keyless(out_path):
@@ -1225,28 +1238,44 @@ def load_keyless(out_path):
     """
     if not out_path.exists():
         return {}
-    try:
-        data = json.loads(out_path.read_text(encoding="utf-8"))
-    except Exception:
-        return {}
-    keyless = data.get("keyless_models") if isinstance(data, dict) else None
-    return keyless if isinstance(keyless, dict) else {}
+    data = json.loads(out_path.read_text(encoding="utf-8"))
+    keyless = data.get("keyless_models", {})
+    if not isinstance(keyless, dict):
+        raise UnreadableDatabase('"keyless_models" is not an object')
+    return keyless
 
 
 def load_committed(out_path):
-    """The committed database.json, loaded as the curated top layer."""
+    """The committed database.json, loaded as the curated top layer.
+
+    A file that is there but cannot be read whole raises: building on without
+    it would publish a database that has lost every hand-made entry.
+    """
     if not out_path.exists():
         return {}
     try:
         data = json.loads(out_path.read_text(encoding="utf-8"))
-    except Exception as e:
-        print(f"[-] {out_path.name} unreadable ({e}); building from sources only")
-        return {}
-    data = expand(data)
-    if not isinstance(data, dict) or not data:
-        print(f"[-] {out_path.name} held no readable models; curated overlay skipped")
-        return {}
-    return data
+    except ValueError as e:
+        raise UnreadableDatabase(f"not valid JSON: {e}") from e
+    if not isinstance(data, dict):
+        raise UnreadableDatabase("not a JSON object")
+
+    if "schema_version" in data:
+        models, specs = data.get("models"), data.get("specs", {})
+        if not isinstance(models, dict) or not isinstance(specs, dict):
+            raise UnreadableDatabase('"models" or "specs" is not an object')
+        for name, body in models.items():
+            spec = body.get("spec") if isinstance(body, dict) else None
+            if spec is not None and not isinstance(specs.get(spec), dict):
+                raise UnreadableDatabase(f"model '{name}' names spec '{spec}', which is not there")
+    else:
+        models = data
+    broken = sorted(n for n, body in models.items() if not isinstance(body, dict))
+    if broken:
+        raise UnreadableDatabase(f"model '{broken[0]}' is not an object")
+    if not models:
+        raise UnreadableDatabase("it holds no models")
+    return expand(data)
 
 
 def _aligned_key(ours, theirs):
@@ -1257,6 +1286,11 @@ def _aligned_key(ours, theirs):
                 and all(isinstance(x, dict) and key in x for x in theirs)):
             return key
     return None
+
+
+def _is_write_group_list(path):
+    """Lists whose groups are written to the printer one after another."""
+    return len(path) == 1 and path[0] in ("pad_groups", "ink_groups")
 
 
 def _curated_merge(ours, theirs, diverged, path):
@@ -1286,8 +1320,19 @@ def _curated_merge(ours, theirs, diverged, path):
                                           path + [kid]))
             else:
                 out.append(copy.deepcopy(o))
-        out.extend(copy.deepcopy(t) for t in theirs
-                   if json.dumps(t[key]) not in seen)
+        # An upstream group that shares a byte with a committed one is another
+        # version of that group, not a missing one. Appended, it would be
+        # written after ours and undo it.
+        taken = ({a for o in ours for a in o[key]}
+                 if _is_write_group_list(path) else set())
+        for t in theirs:
+            kid = json.dumps(t[key])
+            if kid in seen:
+                continue
+            if taken.intersection(t[key] if taken else ()):
+                diverged.append(".".join(path + [kid]))
+                continue
+            out.append(copy.deepcopy(t))
         return out
     if ours != theirs:
         diverged.append(".".join(path))
@@ -1341,7 +1386,8 @@ def overlay_curated(db, ours, prov_models, coverage):
     The rule holds at every depth, not just per field: a hand-edited
     reset vector inside one pad group must not stop upstream counter
     specs from landing in the group next to it. Pad groups pair up on
-    "addresses", counter specs on "bytes"; everything else that exists
+    "addresses", counter specs on "bytes", and an upstream group that only
+    overlaps a committed one is left out; everything else that exists
     on both sides stays exactly as committed, and real disagreements
     are counted and reported, never silently flattened.
 
@@ -1405,7 +1451,14 @@ def cmd_build(args):
     finalize_aliases(db, coverage)
 
     out_path = Path(args.output)
-    committed = load_committed(out_path)
+    try:
+        committed = load_committed(out_path)
+        keyless = load_keyless(out_path)
+    except UnreadableDatabase as e:
+        print(f"[-] FATAL: {out_path.name} is there but unreadable: {e}. "
+              f"Nothing was written: building without it would drop every "
+              f"hand-made entry. Fix the file and run the build again.")
+        return 1
     coverage["labels_released"] = release_generated_labels(db, committed)
     overlay_curated(db, committed, prov_models, coverage)
     order_counters_by_slot(db)
@@ -1424,7 +1477,6 @@ def cmd_build(args):
 
     payload = db if args.flat else compact(db)
     # Never in the flat form: that one exists for clients that predate it.
-    keyless = load_keyless(out_path)
     if keyless and not args.flat:
         payload["keyless_models"] = keyless
     new_text = json.dumps(payload, indent=4, sort_keys=True, ensure_ascii=True) + "\n"

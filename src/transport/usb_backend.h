@@ -24,6 +24,8 @@ namespace ewr::usb {
         std::string path;
         // Four lowercase hex digits, or "UNKNOWN" when unparsable.
         std::string pid;
+        // UsbDevice::id of the printer it belongs to; empty when unknown.
+        std::string device;
         // Windows usbprint only: the spooler port ("USB001") and the queues
         // printing to it. Empty elsewhere.
         std::string port;
@@ -31,6 +33,20 @@ namespace ewr::usb {
     };
 
     std::vector<PrintQueue> QueuesOnPort(const std::vector<PrintQueue>& queues, const std::string& port);
+
+    // UsbDevice::id from a Windows device path. The functions of one composite
+    // printer share their instance id up to its last '&': an L3350 lists
+    // "7&3e018a6&0&0000" and "7&3e018a6&0&0001".
+    std::string DeviceFromWindowsPath(const std::string& path);
+
+    // How many printers the candidates belong to, as far as they tell.
+    std::size_t CountDevices(const std::vector<Candidate>& candidates);
+
+    // The candidates a session may use, in order, as indexes into
+    // `candidates`: the pinned one, or those of one printer. Empty with
+    // `error` set when the right printer is gone or cannot be told.
+    std::vector<std::size_t> EligibleCandidates(const std::vector<Candidate>& candidates,
+                                                const ExecutorOptions& options, std::string& error);
 
     // Platform seam for the driver loop in usb_driver.cpp. The driver owns
     // candidate iteration, pinning, retry-and-fallback and the trace

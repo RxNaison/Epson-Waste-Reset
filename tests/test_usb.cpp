@@ -437,3 +437,159 @@ void test_driver_stops_at_a_plain_status_report()
     CHECK(walkedOpened == std::vector<std::size_t>({ 0, 0, 1, 1, 1 }));
     CHECK(walked.query.plainStatus.empty());
 }
+
+static ewr::usb::Candidate OnDevice(const std::string& pid, const std::string& device, int interfaceNumber = 0)
+{
+    ewr::usb::Candidate cand = MakeCandidate("PRINTER", interfaceNumber, pid);
+    cand.device = device;
+    return cand;
+}
+
+// The composite paths are an L3350's, from issue #88.
+void test_device_from_windows_path()
+{
+    std::cout << "[TEST] test_device_from_windows_path" << std::endl;
+
+    using ewr::usb::DeviceFromWindowsPath;
+    const std::string guid = "#{28d78fad-5a12-11d1-ae5b-0000f803a8c2}";
+    const std::string mi0 = DeviceFromWindowsPath("\\\\?\\usb#vid_04b8&pid_1407&mi_00#7&3e018a6&0&0000" + guid);
+    const std::string mi1 = DeviceFromWindowsPath("\\\\?\\USB#VID_04B8&PID_1407&MI_01#7&3E018A6&0&0001" + guid);
+    CHECK(mi0 == "win:7&3e018a6&0");
+    CHECK(mi0 == mi1);
+    CHECK(DeviceFromWindowsPath("\\\\?\\usb#vid_04b8&pid_1407&mi_00#7&99ff&0&0000" + guid) != mi0);
+
+    // One interface: the instance is the serial number, or a port path whose
+    // last part tells two ports apart.
+    CHECK(DeviceFromWindowsPath("\\\\?\\usb#vid_04b8&pid_0005#l12010409060738400" + guid) == "win:l12010409060738400");
+    CHECK(DeviceFromWindowsPath("\\\\?\\usb#vid_04b8&pid_0005#6&1a2b&0&3" + guid)
+          != DeviceFromWindowsPath("\\\\?\\usb#vid_04b8&pid_0005#6&1a2b&0&4" + guid));
+
+    CHECK(DeviceFromWindowsPath("").empty());
+    CHECK(DeviceFromWindowsPath("vid_04b8&pid_1407&if_0").empty());
+}
+
+void test_eligible_candidates_stay_on_one_printer()
+{
+    std::cout << "[TEST] test_eligible_candidates_stay_on_one_printer" << std::endl;
+
+    using Order = std::vector<std::size_t>;
+    auto pick = [](const std::vector<ewr::usb::Candidate>& candidates, const ewr::UsbDevice& hint, bool single, int pin = 0)
+    {
+        ewr::ExecutorOptions options;
+        options.usbDevice = hint;
+        options.singleDevice = single;
+        options.interfaceCandidate = pin;
+        std::string error;
+        const Order order = ewr::usb::EligibleCandidates(candidates, options, error);
+        CHECK(order.empty() == !error.empty());
+        return order;
+    };
+
+    // One printer, whatever its interfaces look like: all of them, always.
+    const std::vector<ewr::usb::Candidate> plain = { MakeCandidate("USBPRINT", 1), MakeCandidate("VENDOR", 2) };
+    const std::vector<ewr::usb::Candidate> composite = { OnDevice("1187", "win:7&a&0", 1), OnDevice("1187", "usb:1-4", 2) };
+    for (const auto& candidates : { plain, composite })
+    {
+        CHECK(ewr::usb::CountDevices(candidates) == 1);
+        CHECK(pick(candidates, {}, false) == Order({ 0, 1 }));
+        CHECK(pick(candidates, {}, true) == Order({ 0, 1 }));
+        CHECK(pick(candidates, { "1187", "win:7&a&0" }, true) == Order({ 0, 1 }));
+        CHECK(pick(candidates, { "1187", "usb:1-4" }, true) == Order({ 0, 1 }));
+        CHECK(pick(candidates, { "1187", "" }, true) == Order({ 0, 1 }));
+        CHECK(pick(candidates, { "1187", "usb:1-4" }, true, 2) == Order({ 1 }));
+    }
+
+    // Two models.
+    const std::vector<ewr::usb::Candidate> two = { OnDevice("1187", "usb:1-4", 0), OnDevice("0005", "usb:1-5", 0),
+                                                   OnDevice("1187", "usb:1-4", 2) };
+    CHECK(ewr::usb::CountDevices(two) == 2);
+    CHECK(pick(two, { "1187", "usb:1-4" }, true) == Order({ 0, 2 }));
+    CHECK(pick(two, { "0005", "usb:1-5" }, true) == Order({ 1 }));
+    CHECK(pick(two, {}, true).empty());                  // a write would be a guess
+    CHECK(pick(two, {}, false) == Order({ 0, 1, 2 }));   // a read may look around
+    CHECK(pick(two, {}, true, 2) == Order({ 1 }));       // the user said which
+
+    // Two of one model, and on Windows each transport names them its own way:
+    // which vendor interface belongs to which printer cannot be told.
+    const std::vector<ewr::usb::Candidate> twins = { OnDevice("1187", "win:7&a&0", 1), OnDevice("1187", "win:7&b&0", 1),
+                                                     OnDevice("1187", "usb:1-4", 2), OnDevice("1187", "usb:1-5", 2) };
+    CHECK(ewr::usb::CountDevices(twins) == 2);
+    CHECK(pick(twins, { "1187", "win:7&b&0" }, true) == Order({ 1 }));
+    CHECK(pick(twins, {}, true).empty());
+
+    // The printer left. Back alone under a new address it is the same one;
+    // another model, or one of two, is not taken for it.
+    CHECK(pick({ OnDevice("1187", "usb:1-9", 0) }, { "1187", "usb:1-4" }, true) == Order({ 0 }));
+    CHECK(pick({ OnDevice("0005", "usb:1-5", 0) }, { "1187", "usb:1-4" }, true).empty());
+    CHECK(pick({ OnDevice("0005", "usb:1-5", 0) }, { "1187", "usb:1-4" }, false).empty());
+    CHECK(pick({ OnDevice("1187", "usb:1-8", 0), OnDevice("1187", "usb:1-9", 0) }, { "1187", "usb:1-4" }, true).empty());
+}
+
+// The fallback walked from the silent printer to the one beside it, and the
+// first model's writes went with it.
+void test_driver_never_writes_to_another_printer()
+{
+    std::cout << "[TEST] test_driver_never_writes_to_another_printer" << std::endl;
+
+    const std::vector<std::vector<unsigned char>> sequence = ewr::d4::Handshake();
+    const std::vector<ewr::usb::Candidate> two = { OnDevice("1187", "usb:1-4", 0), OnDevice("1187", "usb:1-4", 2),
+                                                   OnDevice("0005", "usb:1-5", 0) };
+
+    auto run = [&](const ewr::UsbDevice& hint)
+    {
+        auto backend = std::make_unique<FakeBackend>("libusb", two); // silent throughout
+        ewr::ExecutorOptions options = LostReplyOptions();
+        options.usbDevice = hint;
+        std::ostringstream trace;
+        const ewr::ResetRunResult result = ewr::usb::RunSequence(*backend, trace, sequence, options);
+        CHECK(!result.exec.success);
+        return std::make_pair(result, std::set<std::size_t>(backend->opened.begin(), backend->opened.end()));
+    };
+
+    const auto [first, firstOpened] = run({ "1187", "usb:1-4" });
+    CHECK(firstOpened == std::set<std::size_t>({ 0, 1 }));
+
+    const auto [second, secondOpened] = run({ "0005", "usb:1-5" });
+    CHECK(secondOpened == std::set<std::size_t>({ 2 }));
+
+    const auto [unknown, unknownOpened] = run({});
+    CHECK(unknownOpened.empty());
+    CHECK(!unknown.deviceFound && unknown.refused);
+    CHECK(!first.refused);
+    CHECK(unknown.exec.error.find("--interface") != std::string::npos);
+
+    // A read reports who answered, so that the next session can stay there.
+    FakeBackend backend("libusb", two);
+    backend.transport.replyFor = [](const std::vector<unsigned char>& sent) {
+        return IsEjlEnter(sent) ? L3060PlainCleaningReport() : std::vector<unsigned char>{};
+    };
+    ewr::ExecutorOptions options = LostReplyOptions();
+    options.acceptPlainStatus = true;
+    options.usbDevice = { "0005", "usb:1-5" };
+    std::ostringstream trace;
+    const ewr::QueryRunResult read = ewr::usb::RunQuerySession(backend, trace, ewr::d4::Handshake(),
+                                                               { ewr::ctrl::StatusQueryPacket() }, options);
+    CHECK(backend.opened == std::vector<std::size_t>({ 2 }));
+    CHECK(read.device.pid == "0005" && read.device.id == "usb:1-5");
+}
+
+// ewr_session_set_interface picked the second printer, and the check compared
+// the model with the first one's name.
+void test_device_id_comes_from_the_pinned_printer()
+{
+    std::cout << "[TEST] test_device_id_comes_from_the_pinned_printer" << std::endl;
+
+    FakeBackend backend("fake", { OnDevice("1187", "usb:1-4", 0), OnDevice("0005", "usb:1-5", 0),
+                                  OnDevice("0005", "usb:1-5", 2), OnDevice("1200", "usb:1-6", 0) });
+    backend.silentIds = { 2, 3 };
+    std::ostringstream trace;
+
+    CHECK(ewr::usb::QueryDeviceId(backend, trace, 0).deviceId == "fake id 0");
+    CHECK(ewr::usb::QueryDeviceId(backend, trace, 0).device.id == "usb:1-4");
+    CHECK(ewr::usb::QueryDeviceId(backend, trace, 2).deviceId == "fake id 1");
+    // Silent itself: another interface of the same printer answers for it.
+    CHECK(ewr::usb::QueryDeviceId(backend, trace, 3).deviceId == "fake id 1");
+    // Nothing on that printer answers: not known, never the neighbour's name.
+    CHECK(!ewr::usb::QueryDeviceId(backend, trace, 4).found);
+    CHECK(!ewr::usb::QueryDeviceId(backend, trace, 9).found);
+}

@@ -60,12 +60,13 @@ namespace ewr {
         return std::move(m_runLock);
     }
 
-    DeviceIdQueryResult UsbDeviceGateway::QueryDeviceId()
+    DeviceIdQueryResult UsbDeviceGateway::QueryDeviceId(int interfaceCandidate)
     {
         if (!ClaimPrinter())
             return {};
 
-        DeviceIdQueryResult result = usb::QueryDeviceId(NextCallAppends());
+        DeviceIdQueryResult result = usb::QueryDeviceId(interfaceCandidate, NextCallAppends());
+        m_device = result.device;
         RememberPrinterName(result.deviceId);
         return result;
     }
@@ -76,10 +77,12 @@ namespace ewr {
             return {};
 
         std::vector<usb::InterfaceInfo> interfaces = usb::ListInterfaces(NextCallAppends());
+        m_device = UsbDevice();
         for (const usb::InterfaceInfo& info : interfaces)
         {
             if (!info.deviceId.empty())
             {
+                m_device = info.device;
                 RememberPrinterName(info.deviceId);
                 break;
             }
@@ -94,8 +97,11 @@ namespace ewr {
             m_printerName = name;
     }
 
-    ExecutorOptions UsbDeviceGateway::WithPrinterName(ExecutorOptions options) const
+    ExecutorOptions UsbDeviceGateway::WithPrinter(ExecutorOptions options) const
     {
+        if (!options.usbDevice.Known())
+            options.usbDevice = m_device;
+
         if (options.trace.printerReports.empty())
             options.trace.printerReports = m_printerName;
         return options;
@@ -144,8 +150,11 @@ namespace ewr {
             }
         }
 
-        QueryRunResult run = usb::RunQuerySession(handshake, queries, WithPrinterName(SoftResetOnce(options)),
+        QueryRunResult run = usb::RunQuerySession(handshake, queries, WithPrinter(SoftResetOnce(options)),
                                                              NextCallAppends());
+        // No interface named the printer: the first one to answer is it.
+        if (!m_device.Known() && options.interfaceCandidate < 1)
+            m_device = run.device;
         ReportSilentPort(run.silentPort);
         return run;
     }
@@ -164,8 +173,9 @@ namespace ewr {
 
         // One attempt, one session: the fallback moves to another interface
         // only when a handshake fails, which is before the command is sent.
-        ExecutorOptions once = WithPrinterName(SoftResetOnce(options));
+        ExecutorOptions once = WithPrinter(SoftResetOnce(options));
         once.maxWriteAttempts = 1;
+        once.singleDevice = true;
 
         const QueryRunResult run = usb::RunQuerySession(d4::Handshake(),
                                                                    { command }, once, NextCallAppends());
@@ -191,7 +201,7 @@ namespace ewr {
             return out;
         }
 
-        const usb::PrintDataRunResult run = usb::SendPrintData(data, WithPrinterName(SoftResetOnce(options)),
+        const usb::PrintDataRunResult run = usb::SendPrintData(data, WithPrinter(SoftResetOnce(options)),
                                                                  NextCallAppends());
         out.deviceFound = run.deviceFound;
         out.sent = run.sent;
@@ -210,7 +220,7 @@ namespace ewr {
             return busy;
         }
 
-        ResetRunResult run = usb::RunSequence(sequence, WithPrinterName(SoftResetOnce(options)),
+        ResetRunResult run = usb::RunSequence(sequence, WithPrinter(SoftResetOnce(options)),
                                                                 NextCallAppends());
         ReportSilentPort(run.silentPort);
         return run;

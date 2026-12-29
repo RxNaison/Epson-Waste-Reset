@@ -21,6 +21,8 @@ namespace ewr::usb {
         std::string path;
         // Printer-class interfaces only; empty when nothing answered.
         std::string deviceId;
+        // The physical printer this interface belongs to.
+        UsbDevice device;
         // The system did not let this process open it (Linux and macOS).
         bool accessDenied = false;
     };
@@ -36,7 +38,14 @@ namespace ewr {
     class UsbDeviceGateway final : public IDeviceGateway
     {
     public:
-        DeviceIdQueryResult QueryDeviceId();
+        // With `interfaceCandidate` set, that interface's printer: its own
+        // answer, or another interface's of the same device. Else the first
+        // that answers.
+        DeviceIdQueryResult QueryDeviceId(int interfaceCandidate = 0);
+
+        // The device ID read decides which printer every later session stays
+        // on. A host that starts over with whatever is connected calls this.
+        void ForgetPrinter() { m_device = UsbDevice(); }
 
         // Not part of IDeviceGateway on purpose: hosts list interfaces,
         // a Session never needs to.
@@ -93,7 +102,7 @@ namespace ewr {
         // Fills the trace's "Printer reports" from the last device ID this
         // gateway read, for a host that did not name the printer itself.
         void RememberPrinterName(const std::string& deviceId);
-        ExecutorOptions WithPrinterName(ExecutorOptions options) const;
+        ExecutorOptions WithPrinter(ExecutorOptions options) const;
 
         void ReportSilentPort(const SilentPortQueues& note);
 
@@ -101,6 +110,7 @@ namespace ewr {
         bool m_softResetSent = false;
         bool m_silentPortReported = false;
         std::string m_printerName;
+        UsbDevice m_device;
         std::unique_ptr<RunLock> m_runLock;
     };
 

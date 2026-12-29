@@ -17,8 +17,10 @@
 #include <chrono>
 #include <cstdio>
 #include <fstream>
+#include <map>
 #include <memory>
 #include <ostream>
+#include <set>
 #include <streambuf>
 #include <string>
 #include <thread>
@@ -160,11 +162,13 @@ namespace ewr {
         }
 
         // Enumeration plus pin validation, shared by the payload and query
-        // runs. `error` carries the user-facing reason on false.
+        // runs. `order` gets the candidates this session may drive, and
+        // `error` the user-facing reason on false.
         bool PrepareCandidates(usb::Backend& backend,
                                std::ostream& trace,
                                const ExecutorOptions& options,
                                std::vector<usb::Candidate>& candidates,
+                               std::vector<std::size_t>& order,
                                bool& deviceFound,
                                std::string& error)
         {
@@ -201,6 +205,21 @@ namespace ewr {
             if (pinned >= 1)
                 trace << "[i] Interface pin active: only candidate #" << pinned << " will be driven (no fallback).\n";
 
+            order = usb::EligibleCandidates(candidates, options, error);
+            if (order.empty())
+            {
+                // Nothing was sent to anyone: for the caller, its printer is
+                // not there.
+                deviceFound = false;
+                trace << "[!] " << error << "\n";
+                log::Log(log::Level::Error, log::Stage::Detect, "usb.wrong_printer", "[!] " + error);
+                return false;
+            }
+
+            if (pinned < 1 && order.size() < candidates.size())
+                trace << "[i] " << (candidates.size() - order.size())
+                      << " interface(s) of another Epson printer are left alone.\n";
+
             return true;
         }
 
@@ -211,6 +230,47 @@ namespace ewr {
             trace << "  Candidate:     " << (idx + 1) << " of " << total << "\n";
             trace << "  Interface:     " << backend.Describe(cand.ordinal) << "\n";
             trace << "  Product ID:    0x" << cand.pid << "\n\n";
+        }
+
+        // "usb:1-7" -> "usb:". Ids of two transports name one printer in two ways.
+        std::string IdScheme(const std::string& id)
+        {
+            return id.substr(0, id.find(':') + 1);
+        }
+
+        bool PidKnown(const std::string& pid)
+        {
+            return !pid.empty() && pid != "UNKNOWN";
+        }
+
+        // Printers of product `pid` among the candidates. Each transport counts
+        // its own; the highest count is the one that saw them all.
+        std::size_t CountOfProduct(const std::vector<usb::Candidate>& candidates, const std::string& pid)
+        {
+            std::map<std::string, std::set<std::string>> idsByScheme;
+            for (const usb::Candidate& cand : candidates)
+            {
+                if (cand.pid == pid && !cand.device.empty())
+                    idsByScheme[IdScheme(cand.device)].insert(cand.device);
+            }
+
+            std::size_t count = 1;
+            for (const auto& ids : idsByScheme)
+                count = std::max(count, ids.second.size());
+            return count;
+        }
+
+        // `twins`: more than one printer of this product is connected, so an
+        // interface that cannot be compared may belong to the other one.
+        bool SamePrinter(const UsbDevice& a, const UsbDevice& b, bool twins)
+        {
+            if (PidKnown(a.pid) && PidKnown(b.pid) && a.pid != b.pid)
+                return false;
+
+            if (!a.id.empty() && !b.id.empty() && IdScheme(a.id) == IdScheme(b.id))
+                return a.id == b.id;
+
+            return !twins;
         }
 
         // Shared by usb::ListInterfaces and usb::QueryDeviceId so both
@@ -237,6 +297,7 @@ namespace ewr {
                 info.interfaceNumber = cand.interfaceNumber;
                 info.path = cand.path;
                 info.deviceId = backend.QueryDeviceId(cand.ordinal);
+                info.device = { cand.pid, cand.device };
                 info.accessDenied = info.deviceId.empty() && backend.AccessDenied(cand.ordinal);
 
                 if (!info.deviceId.empty())
@@ -602,6 +663,102 @@ namespace ewr {
 
     } // namespace
 
+    std::string usb::DeviceFromWindowsPath(const std::string& path)
+    {
+        // \\?\usb#vid_04b8&pid_1407&mi_01#7&3e018a6&0&0001#{class guid}
+        const std::string lower = Lowercase(path);
+        const std::size_t hardware = lower.find('#');
+        if (hardware == std::string::npos)
+            return std::string();
+
+        const std::size_t instance = lower.find('#', hardware + 1);
+        if (instance == std::string::npos)
+            return std::string();
+
+        const std::size_t end = lower.find('#', instance + 1);
+        std::string id = lower.substr(instance + 1, end == std::string::npos ? end : end - instance - 1);
+
+        if (lower.substr(hardware, instance - hardware).find("&mi_") != std::string::npos)
+        {
+            const std::size_t function = id.rfind('&');
+            if (function == std::string::npos)
+                return std::string();
+            id.resize(function);
+        }
+
+        return id.empty() ? std::string() : "win:" + id;
+    }
+
+    std::size_t usb::CountDevices(const std::vector<usb::Candidate>& candidates)
+    {
+        std::set<std::string> products;
+        for (const usb::Candidate& cand : candidates)
+        {
+            if (PidKnown(cand.pid))
+                products.insert(cand.pid);
+        }
+
+        if (products.empty())
+            return candidates.empty() ? 0 : 1;
+
+        std::size_t count = 0;
+        for (const std::string& pid : products)
+            count += CountOfProduct(candidates, pid);
+        return count;
+    }
+
+    std::vector<std::size_t> usb::EligibleCandidates(const std::vector<usb::Candidate>& candidates,
+                                                     const ExecutorOptions& options, std::string& error)
+    {
+        std::vector<std::size_t> order;
+
+        if (options.interfaceCandidate >= 1)
+        {
+            if (options.interfaceCandidate <= static_cast<int>(candidates.size()))
+                order.push_back(static_cast<std::size_t>(options.interfaceCandidate) - 1);
+            else
+                error = "Requested interface candidate does not exist.";
+            return order;
+        }
+
+        const std::size_t devices = CountDevices(candidates);
+
+        if (options.usbDevice.Known())
+        {
+            for (std::size_t idx = 0; idx < candidates.size(); ++idx)
+            {
+                const usb::Candidate& cand = candidates[idx];
+                if (SamePrinter(options.usbDevice, { cand.pid, cand.device }, CountOfProduct(candidates, cand.pid) > 1))
+                    order.push_back(idx);
+            }
+
+            // Unplugged and back, a printer has a new id. Alone and the same
+            // product, it is taken for the one that was there.
+            if (order.empty() && devices == 1
+                && SamePrinter({ options.usbDevice.pid, "" }, { candidates[0].pid, "" }, false))
+            {
+                for (std::size_t idx = 0; idx < candidates.size(); ++idx)
+                    order.push_back(idx);
+            }
+
+            if (order.empty())
+                error = "The printer this run was talking to is no longer connected, and another Epson printer is."
+                        " Nothing was sent to it.";
+            return order;
+        }
+
+        if (options.singleDevice && devices > 1)
+        {
+            error = "More than one Epson printer is connected by USB, and EWR cannot tell which one is meant."
+                    " Unplug the others, or choose one with --interface (ewr --list shows the numbers).";
+            return order;
+        }
+
+        for (std::size_t idx = 0; idx < candidates.size(); ++idx)
+            order.push_back(idx);
+        return order;
+    }
+
     std::vector<PrintQueue> usb::QueuesOnPort(const std::vector<PrintQueue>& queues, const std::string& port)
     {
         std::vector<PrintQueue> out;
@@ -651,9 +808,17 @@ namespace ewr {
 
         WriteTraceBanner(trace, std::string("EWR HARDWARE TRACE LOG (") + backend.PlatformName() + ")", &options.trace);
 
+        // A write never moves on to another printer.
+        ExecutorOptions guarded = options;
+        guarded.singleDevice = true;
+
         std::vector<usb::Candidate> candidates;
-        if (!PrepareCandidates(backend, trace, options, candidates, run.deviceFound, run.exec.error))
+        std::vector<std::size_t> order;
+        if (!PrepareCandidates(backend, trace, guarded, candidates, order, run.deviceFound, run.exec.error))
+        {
+            run.refused = !candidates.empty() && !run.deviceFound;
             return run;
+        }
 
         const int pinned = options.interfaceCandidate;
 
@@ -661,18 +826,16 @@ namespace ewr {
         bool fallbackAttempted = false;
 
         log::Log(log::Level::Info, log::Stage::Detect, "usb.device_detected",
-                 "[SUCCESS] Auto-detected Epson Printer (PID: " + candidates[0].pid + ")");
+                 "[SUCCESS] Auto-detected Epson Printer (PID: " + candidates[order[0]].pid + ")");
         log::Log(log::Level::Info, log::Stage::General, "usb.sequence_begin",
                  std::string("\nExecuting universal ") + backend.PlatformName() + " hardware state machine...");
         log::Log(log::Level::Info, log::Stage::General, "usb.trace_log",
                  "[i] Saving hardware trace to ewr_trace.log for diagnostics.");
 
-        for (std::size_t idx = 0; idx < candidates.size(); ++idx)
+        for (std::size_t turn = 0; turn < order.size(); ++turn)
         {
+            const std::size_t idx = order[turn];
             const usb::Candidate& cand = candidates[idx];
-
-            if (pinned >= 1 && static_cast<int>(idx) + 1 != pinned)
-                continue;
 
             WriteSelectionDecision(trace, backend, cand, idx, candidates.size());
 
@@ -751,7 +914,7 @@ namespace ewr {
                     break;
             }
 
-            if (result.handshakeFailed && pinned < 1 && idx + 1 < candidates.size())
+            if (result.handshakeFailed && turn + 1 < order.size())
             {
                 log::Log(log::Level::Info, log::Stage::Handshake, "usb.interface_fallback",
                          "[!] Interface " + std::to_string(idx + 1) + "/" + std::to_string(candidates.size())
@@ -803,17 +966,16 @@ namespace ewr {
         WriteTraceBanner(trace, std::string("EWR STATUS/READ QUERY SESSION (") + backend.PlatformName() + ")", &options.trace);
 
         std::vector<usb::Candidate> candidates;
-        if (!PrepareCandidates(backend, trace, options, candidates, run.deviceFound, run.query.error))
+        std::vector<std::size_t> order;
+        if (!PrepareCandidates(backend, trace, options, candidates, order, run.deviceFound, run.query.error))
             return run;
 
         const int pinned = options.interfaceCandidate;
 
-        for (std::size_t idx = 0; idx < candidates.size(); ++idx)
+        for (std::size_t turn = 0; turn < order.size(); ++turn)
         {
+            const std::size_t idx = order[turn];
             const usb::Candidate& cand = candidates[idx];
-
-            if (pinned >= 1 && static_cast<int>(idx) + 1 != pinned)
-                continue;
 
             WriteSelectionDecision(trace, backend, cand, idx, candidates.size());
 
@@ -871,8 +1033,10 @@ namespace ewr {
             run.query = result;
             const bool silent = result.handshakeFailed && result.plainStatus.empty();
             NoteSilentPort(run.silentPort, cand, silent);
+            if (!silent)
+                run.device = { cand.pid, cand.device };
 
-            if (silent && pinned < 1 && idx + 1 < candidates.size())
+            if (silent && turn + 1 < order.size())
             {
                 trace << "[!] Handshake failed on this interface. Falling back to the next candidate.\n\n";
                 continue;
@@ -904,23 +1068,24 @@ namespace ewr {
 
         WriteTraceBanner(trace, std::string("EWR PRINT DATA (") + backend->PlatformName() + ")", &options.trace);
 
+        ExecutorOptions guarded = options;
+        guarded.singleDevice = true;
+
         std::vector<usb::Candidate> candidates;
+        std::vector<std::size_t> order;
         std::string error;
-        if (!PrepareCandidates(*backend, trace, options, candidates, run.deviceFound, error))
+        if (!PrepareCandidates(*backend, trace, guarded, candidates, order, run.deviceFound, error))
         {
             run.error = error;
             return run;
         }
 
-        const int pinned = options.interfaceCandidate;
         bool opened = false;
 
-        for (std::size_t idx = 0; idx < candidates.size() && !opened; ++idx)
+        for (std::size_t turn = 0; turn < order.size() && !opened; ++turn)
         {
+            const std::size_t idx = order[turn];
             const usb::Candidate& cand = candidates[idx];
-
-            if (pinned >= 1 && static_cast<int>(idx) + 1 != pinned)
-                continue;
 
             if (cand.className != "USBPRINT" && cand.className != "PRINTER")
             {
@@ -973,24 +1138,59 @@ namespace ewr {
         return SurveyInterfaces(*backend, trace);
     }
 
-    DeviceIdQueryResult usb::QueryDeviceId(bool appendTraceLog)
+    DeviceIdQueryResult usb::QueryDeviceId(int interfaceCandidate, bool appendTraceLog)
+    {
+        TraceLog traceLog(appendTraceLog);
+        std::unique_ptr<usb::Backend> backend = usb::CreateBackend(traceLog.stream);
+        return usb::QueryDeviceId(*backend, traceLog.stream, interfaceCandidate);
+    }
+
+    DeviceIdQueryResult usb::QueryDeviceId(usb::Backend& backend, std::ostream& trace, int interfaceCandidate)
     {
         DeviceIdQueryResult out;
 
-        TraceLog traceLog(appendTraceLog);
-        std::ostream& trace = traceLog.stream;
-        std::unique_ptr<usb::Backend> backend = usb::CreateBackend(trace);
+        WriteTraceBanner(trace, std::string("EPSON USB INTERFACE SURVEY (") + backend.PlatformName() + ")");
 
-        WriteTraceBanner(trace, std::string("EPSON USB INTERFACE SURVEY (") + backend->PlatformName() + ")");
+        const std::vector<usb::InterfaceInfo> interfaces = SurveyInterfaces(backend, trace);
 
-        for (const usb::InterfaceInfo& info : SurveyInterfaces(*backend, trace))
+        const usb::InterfaceInfo* pinned = nullptr;
+        if (interfaceCandidate >= 1 && interfaceCandidate <= static_cast<int>(interfaces.size()))
+            pinned = &interfaces[static_cast<std::size_t>(interfaceCandidate) - 1];
+
+        auto take = [&out](const usb::InterfaceInfo& info)
         {
-            if (info.deviceId.empty())
-                continue;
-
             out.found = true;
             out.deviceId = info.deviceId;
-            break;
+            out.device = info.device;
+        };
+
+        if (pinned && !pinned->deviceId.empty())
+        {
+            take(*pinned);
+        }
+        else if (pinned || interfaceCandidate < 1)
+        {
+            // A vendor-specific interface cannot name its printer, but the
+            // printer-class one of the same device can.
+            std::vector<usb::Candidate> products;
+            for (const usb::InterfaceInfo& info : interfaces)
+            {
+                usb::Candidate cand;
+                cand.pid = info.device.pid;
+                cand.device = info.device.id;
+                products.push_back(cand);
+            }
+
+            for (const usb::InterfaceInfo& info : interfaces)
+            {
+                if (info.deviceId.empty())
+                    continue;
+                if (pinned && !SamePrinter(pinned->device, info.device, CountOfProduct(products, info.device.pid) > 1))
+                    continue;
+
+                take(info);
+                break;
+            }
         }
 
         if (!out.found)

@@ -5,6 +5,16 @@
 
 namespace ewr {
 
+    // One physical printer on USB. `id` tells two of the same model apart; its
+    // part before the ':' names the transport that made it, and only two ids of
+    // one transport can be compared.
+    struct UsbDevice
+    {
+        std::string pid;
+        std::string id;
+        bool Known() const { return !pid.empty() || !id.empty(); }
+    };
+
     struct ExecutorOptions
     {
         int maxWriteAttempts = 3;
@@ -49,6 +59,14 @@ namespace ewr {
         // 1-based position in the enumeration order (the number --list
         // shows). Disables the automatic fallback. <= 0 means automatic.
         int interfaceCandidate = 0;
+
+        // The printer this run already talked to. The interface fallback stays
+        // on it, and a session is refused when only another one is left.
+        // UsbDeviceGateway fills it in; a pinned interface goes before it.
+        UsbDevice usbDevice;
+        // This session acts on the printer, so with two of them connected and
+        // neither known to be the right one it is refused rather than guessed.
+        bool singleDevice = false;
 
         // A printer can stop answering its EPSON-CTRL service for seconds at a
         // time while its D4 core still answers Init and Exit - an L365 ignored
@@ -171,6 +189,9 @@ namespace ewr {
 
     struct ResetRunResult
     {
+        // An Epson is connected, but not the one this run is for, or EWR cannot
+        // tell which is. Nothing was sent; exec.error says why.
+        bool refused = false;
         bool deviceFound = false;
         size_t candidatesTried = 0;
         // The attempt that ran to completion, or the last one tried.
@@ -184,6 +205,8 @@ namespace ewr {
         size_t candidatesTried = 0;
         // The session that ran to completion, or the last one tried.
         QuerySessionResult query;
+        // The printer that answered; unknown when none did.
+        UsbDevice device;
         SilentPortQueues silentPort;
     };
 
@@ -192,6 +215,8 @@ namespace ewr {
         bool found = false;
         // Sanitized raw device ID ("MFG:EPSON;...;MDL:ET-2800 Series;...").
         std::string deviceId;
+        // USB only: the printer it came from.
+        UsbDevice device;
     };
 
     // A maintenance command - a head cleaning - sent once: no retry, no

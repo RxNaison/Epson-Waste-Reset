@@ -125,7 +125,7 @@ Both come from the first USB session of a run that ends with the printer silent,
 | --- | --- |
 | `bad_usage` | The command line was rejected. Exit 2. |
 | `another_run` | Another EWR run holds the printer. |
-| `device_not_found` | No Epson interface answered. |
+| `device_not_found` | No Epson interface answered, or only another printer than the one this run is for (from 1.6.3; the event `usb.wrong_printer` says so). Nothing was written. |
 | `interface_not_found` | `--interface <n>` names an interface that is not present. |
 | `database` | `database.json` is missing, empty or unreadable. |
 | `model_required` | The command needs a model and none was given or detected. |

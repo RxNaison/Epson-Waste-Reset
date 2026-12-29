@@ -1105,6 +1105,14 @@ namespace ewr {
         const ExecutorOptions writeOptions = BuildWriteOptions();
         const ResetRunResult run = m_gateway.RunReset(flow.sequence, writeOptions);
 
+        if (run.refused)
+        {
+            // The driver has logged the reason.
+            out.phase = ResetPhase::DeviceNotFound;
+            out.error = run.exec.error;
+            return out;
+        }
+
         if (!run.deviceFound)
         {
             m_reporter.Log(log::Level::Error, log::Stage::Detect, "session.device_not_found",

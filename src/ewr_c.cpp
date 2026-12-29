@@ -109,7 +109,10 @@ struct ewr_session
 
     bool ClaimPrinter() { return net ? net->ClaimPrinter() : usb.ClaimPrinter(); }
 
-    ewr::DeviceIdQueryResult QueryDeviceId() { return net ? net->QueryDeviceId() : usb.QueryDeviceId(); }
+    ewr::DeviceIdQueryResult QueryDeviceId()
+    {
+        return net ? net->QueryDeviceId() : usb.QueryDeviceId(options.interfaceCandidate);
+    }
 
     // Why the printer said nothing. The network can tell a host that does not
     // resolve, or a send this machine refused, from a printer that is silent.
@@ -201,6 +204,8 @@ namespace {
             return EWR_ERR_INVALID_ARGUMENT;
 
         session->lastError.clear();
+        // Each call finds its printer afresh: the host may have changed it.
+        session->usb.ForgetPrinter();
 
         try
         {

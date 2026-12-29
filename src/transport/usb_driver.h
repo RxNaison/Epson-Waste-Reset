@@ -75,7 +75,9 @@ namespace ewr::usb {
 
     // Windows: IOCTL_USBPRINT_GET_1284_ID. Linux: the printer-class
     // GET_DEVICE_ID control request. Read-only, no D4 traffic.
-    DeviceIdQueryResult QueryDeviceId(bool appendTraceLog = false);
+    // `interfaceCandidate` as in UsbDeviceGateway::QueryDeviceId.
+    DeviceIdQueryResult QueryDeviceId(int interfaceCandidate, bool appendTraceLog = false);
+    DeviceIdQueryResult QueryDeviceId(Backend& backend, std::ostream& trace, int interfaceCandidate);
 
 #ifdef __ANDROID__
     // The USB devices the app opened through UsbManager, as file descriptors

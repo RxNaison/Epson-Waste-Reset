@@ -238,6 +238,10 @@ void test_status_reply_cut_between_fields_is_truncated();
 void test_backup_with_wrong_types_is_refused_not_thrown();
 void test_json_survives_text_that_is_not_utf8();
 void test_c_abi_refuses_a_missing_answer_before_the_printer();
+void test_device_from_windows_path();
+void test_eligible_candidates_stay_on_one_printer();
+void test_driver_never_writes_to_another_printer();
+void test_device_id_comes_from_the_pinned_printer();
 
 int main()
 {
@@ -482,6 +486,10 @@ int main()
     test_backup_with_wrong_types_is_refused_not_thrown();
     test_json_survives_text_that_is_not_utf8();
     test_c_abi_refuses_a_missing_answer_before_the_printer();
+    test_device_from_windows_path();
+    test_eligible_candidates_stay_on_one_printer();
+    test_driver_never_writes_to_another_printer();
+    test_device_id_comes_from_the_pinned_printer();
 
     std::cout << "\n----------------------------------------" << std::endl;
     if (g_failures == 0)

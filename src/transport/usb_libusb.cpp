@@ -485,6 +485,8 @@ namespace ewr {
                     c.interfaceNumber = candidates_[i].interfaceNumber;
                     c.path = SummarizePath(candidates_[i]);
                     c.pid = FormatPid(candidates_[i].pid);
+                    c.device = "usb:" + std::to_string(libusb_get_bus_number(candidates_[i].device)) + "-"
+                             + std::to_string(libusb_get_device_address(candidates_[i].device));
                     out.push_back(c);
                 }
                 return out;

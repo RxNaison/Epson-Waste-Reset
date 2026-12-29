@@ -53,6 +53,10 @@ The point of this API is that a newer EWR does not mean a rewrite.
 - `ewr_dump` fills its JSON *and* returns `EWR_ERR_INCOMPLETE_DUMP` when any
   byte went unread. The bytes are yours either way; the code says they are not
   a backup.
+- **One printer per call.** With two Epson printers on USB, a call stays on the
+  one it detected, or on the one `ewr_session_set_interface` names, and never
+  falls back to the other. When it cannot tell which one is meant it writes
+  nothing and answers `EWR_ERR_DEVICE_NOT_FOUND`.
 - **A NULL `out_json` is refused before the printer is touched**, with
   `EWR_ERR_INVALID_ARGUMENT`.
 - **Acknowledged is not applied.** A printer can answer every write with

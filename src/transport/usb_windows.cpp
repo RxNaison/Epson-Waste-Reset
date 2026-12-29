@@ -784,6 +784,7 @@ namespace ewr {
                     c.interfaceNumber = candidates_[i].interfaceIndex;
                     c.path = candidates_[i].path;
                     c.pid = ExtractPid(candidates_[i].path);
+                    c.device = usb::DeviceFromWindowsPath(candidates_[i].path);
                     c.port = candidates_[i].port;
                     c.queues = candidates_[i].queues;
                     out.push_back(c);

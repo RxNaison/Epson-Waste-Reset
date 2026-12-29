@@ -206,6 +206,12 @@ namespace ewr::cli {
 
         const ewr::ResetRunResult run = gateway.RunReset(executionSequence, replayOptions);
 
+        if (run.refused)
+        {
+            JsonFail("device_not_found", run.exec.error);
+            return FinishRun(1);
+        }
+
         if (!run.deviceFound)
         {
             std::cerr << "[ERROR] Could not find an Epson printer. Is it turned on and plugged in?" << std::endl;

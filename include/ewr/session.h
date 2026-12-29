@@ -120,6 +120,11 @@ namespace ewr {
                 IDeviceGateway& gateway,
                 log::Reporter& reporter = log::Default(),
                 ExecutorOptions queryOptions = ExecutorOptions::ForQueries());
+        // A temporary would be gone before the first read.
+        Session(const DbPrinterModel&& model, IDeviceGateway& gateway) = delete;
+        Session(const DbPrinterModel&& model, IDeviceGateway& gateway, log::Reporter& reporter) = delete;
+        Session(const DbPrinterModel&& model, IDeviceGateway& gateway, log::Reporter& reporter,
+                ExecutorOptions queryOptions) = delete;
 
         StateSnapshot ReadState() const;
 
@@ -196,6 +201,9 @@ namespace ewr {
 
         // Reads the written bytes back and sets out's verify* counts afresh.
         void VerifyReadBack(const ResetFlow& flow, const ResetHandlers& handlers, ResetOutcome& out);
+
+        // Bytes the `first` read-back found unwritten and the `second` never read.
+        static size_t CountUnconfirmed(const ResetFlow& flow, const StateSnapshot& first, const StateSnapshot& second);
 
         StateSnapshot ReadStateFor(const std::vector<uint16_t>* addressOverride) const;
 

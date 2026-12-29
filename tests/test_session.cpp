@@ -404,7 +404,8 @@ void test_session_refuses_a_jig_reset_over_the_network()
 
     JigGateway gw;
     gw.network = true;
-    ewr::Session session(MakeJigModel(), gw, ewr::log::Default(), ewr::ExecutorOptions::ForQueries());
+    const ewr::DbPrinterModel model = MakeJigModel();
+    ewr::Session session(model, gw, ewr::log::Default(), ewr::ExecutorOptions::ForQueries());
 
     ewr::ResetHandlers handlers;
     handlers.onBlocker = [](const ewr::Blocker&) { return true; };
@@ -1375,4 +1376,75 @@ void test_reset_refuses_a_model_with_nothing_to_write()
     }
 
     CHECK(!asked);
+}
+
+// The first read-back showed the old values, the writes went out again with
+// the second keyword, and the printer never answered the check on those. The
+// only values ever read are the old ones, so this is no success.
+void test_lost_read_back_after_the_alternate_key_is_no_success()
+{
+    std::cout << "[TEST] test_lost_read_back_after_the_alternate_key_is_no_success" << std::endl;
+
+    // Answers call by call: preflight, first read-back, second read-back.
+    struct ScriptedGateway : FakeGateway
+    {
+        std::vector<ewr::QueryRunResult> answers;
+
+        ewr::QueryRunResult RunQuery(const std::vector<std::vector<unsigned char>>&,
+                                     const std::vector<std::vector<unsigned char>>&,
+                                     const ewr::ExecutorOptions&) override
+        {
+            const std::size_t at = std::min(static_cast<std::size_t>(queryCalls++), answers.size() - 1);
+            return answers[at];
+        }
+    };
+
+    ewr::DbPrinterModel model = MakeSessionModel();
+    model.wkey1 = "Ferrari";
+    ewr::log::Reporter reporter;
+
+    ewr::ResetHandlers handlers;
+    handlers.onBlocker = [](const ewr::Blocker&) { return true; };
+
+    auto answer = [](std::vector<std::vector<unsigned char>> replies)
+    {
+        ewr::QueryRunResult run = MakeSessionGateway().queryResult;
+        run.query.replies = std::move(replies);
+        return run;
+    };
+    const ewr::QueryRunResult old = answer({ MakeSt2Reply(), MakeEepromReadReplyEE(0x0C, 0x12),
+                                             MakeEepromReadReplyEE(0x0D, 0x34) });
+
+    auto run = [&](const ewr::QueryRunResult& last)
+    {
+        ScriptedGateway gw;
+        gw.resetResult = MakeSessionGateway().resetResult;
+        gw.answers = { old, old, last };
+        ewr::Session session(model, gw, reporter);
+        const ewr::ResetOutcome out = session.Reset(handlers);
+        CHECK(gw.resetCalls == 2);
+        CHECK(out.phase == ewr::ResetPhase::Done);
+        return out;
+    };
+
+    // No answer at all.
+    ewr::QueryRunResult silent;
+    silent.deviceFound = true;
+    const ewr::ResetOutcome lost = run(silent);
+    CHECK(!lost.success);
+    CHECK(!lost.error.empty());
+    CHECK(!lost.alternateKeyUsed);
+    // What a host maps to write_unverified.
+    CHECK(lost.verificationRan && lost.verifyMismatches == 2 && lost.verifyUnread == 0);
+
+    // One of the two bytes answered, and with its reset value.
+    const ewr::ResetOutcome half = run(answer({ MakeSt2Reply(), MakeEepromReadReplyEE(0x0C, 0x00), {} }));
+    CHECK(!half.success);
+    CHECK(half.verificationRan && half.verifyMismatches == 1 && half.verifyUnread == 0);
+
+    // Both did: the second keyword worked.
+    const ewr::ResetOutcome good = run(answer({ MakeSt2Reply(), MakeEepromReadReplyEE(0x0C, 0x00),
+                                                MakeEepromReadReplyEE(0x0D, 0x00) }));
+    CHECK(good.success);
+    CHECK(good.alternateKeyUsed);
 }

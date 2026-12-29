@@ -212,7 +212,11 @@ namespace ewr {
 
             for (auto it = models->begin(); it != models->end(); ++it)
             {
-                if (it.value().is_object() && it.value().contains("wkey"))
+                // The loader drops an entry whose key is no text, so one of
+                // those does not make a database worth installing.
+                const json& entry = it.value();
+                if (entry.is_object() && entry.contains("wkey") && entry["wkey"].is_string()
+                    && !entry["wkey"].get<std::string>().empty())
                     return true;
             }
             return false;

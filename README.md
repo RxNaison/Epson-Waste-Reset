@@ -112,10 +112,13 @@ menu default. What it deliberately does **not** do:
 * **It never arms the cartridge ink reset by itself.** On a model that offers both, `--yes`
   takes the waste ink pads. Reaching the ink reset takes `--cartridge`, named explicitly.
 * **It does not search the menu for you.** It takes the detected model or it stops; it never
-  falls back to picking an entry from a list.
+  falls back to picking an entry from a list. It does not search the network either: name a
+  printer there with `--ip <address>`.
 
-Exit status is `0` when the reset completed and verified, `1` when it was stopped or failed,
-`2` for a bad command line. Writes the printer acknowledged but did not keep are a failure:
+Exit status is `0` when the printer confirmed every write, `1` when the run was stopped or
+failed, `2` for a bad command line. EWR then reads the counters back. A printer that does not
+answer that read still counts as reset, because it confirmed the writes; the run says that the
+check was not possible. Writes the printer acknowledged but did not keep are a failure:
 the read-back shows the old values, and the run says so instead of claiming success.
 
 Two EWR runs must not drive one printer: they share the USB handle and take each other's
@@ -243,7 +246,7 @@ the network that goes to the printer's raw print port (TCP 9100).
   reach an Epson printer without `sudo`.
 * **Raspberry Pi:** the `linux-armhf` (32-bit) or `linux-aarch64` (64-bit)
   archive, or the matching package.
-* **macOS:** one universal binary for Intel and Apple Silicon Macs.
+* **macOS 11 or newer:** one universal binary for Intel and Apple Silicon Macs.
 * **Android 8.0 or newer (`EWR-<tag>-android.apk`):** connect the printer with
   a USB OTG cable, or reach it over Wi-Fi. Plugging the printer in offers to open EWR.
   The app does what the command line does - status, reset, backups and

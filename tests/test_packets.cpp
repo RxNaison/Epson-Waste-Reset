@@ -629,3 +629,19 @@ void test_query_path_refuses_what_is_not_a_read()
     CHECK(!ewr::ctrl::IsReadOnlyQuery({ 0x02, 0x02, 0x00, 0x0B, 0x00, 0x00, 'f', 'l', 0x01, 0x00, 0x01 }));
     CHECK(!ewr::ctrl::IsReadOnlyQuery({}));
 }
+
+// The cut can fall right after a field. What is there then parses clean, and
+// only the declared length says that something is missing.
+void test_status_reply_cut_between_fields_is_truncated()
+{
+    std::cout << "[TEST] test_status_reply_cut_between_fields_is_truncated" << std::endl;
+
+    const std::vector<unsigned char> idle = { 0x01, 0x01, 0x04 };
+
+    const auto cut = ewr::ctrl::ParseStatusReply(WrapSt2Body(idle, ewr::d4::SOCKET_EPSON_CTRL, 0x25));
+    CHECK(cut.valid);
+    CHECK(cut.stateCode == 0x04);
+    CHECK(cut.truncated);
+
+    CHECK(!ewr::ctrl::ParseStatusReply(WrapSt2Body(idle)).truncated);
+}

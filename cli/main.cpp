@@ -5,6 +5,7 @@
 #include "color.h"
 #include "console.h"
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -135,8 +136,13 @@ namespace ewr::cli {
             cli.restoreFile = file.string();
 
             std::string error;
+            std::error_code notAFolder;
             std::ifstream in(file, std::ios::binary);
-            if (!in)
+            if (fs::is_directory(file, notAFolder))
+            {
+                error = cli.restoreFile + " is a folder, not a file.";
+            }
+            else if (!in)
             {
                 error = "Could not open " + cli.restoreFile + ".";
             }
@@ -351,11 +357,11 @@ namespace ewr::cli {
 
         // Nothing Epson on USB at all: the printer may be on the network. A
         // person picks it, since a network can hold someone else's Epson, and
-        // from the pick on this is an --ip run. --json has no one to ask, and
+        // from the pick on this is an --ip run. --json and --yes have no one to ask, and
         // the USB-only modes have nothing to do with what it would find.
         // --ip auto asks for the search outright.
         const bool searchNetwork = cli.ipAuto
-            || (!netGateway && interfaces.empty() && !cli.json
+            || (!netGateway && interfaces.empty() && !cli.json && !cli.assumeYes
                 && cli.interfaceCandidate < 1 && !cli.usbSoftReset
                 && !cli.findKey && !cli.dump && !cli.findAddresses && !cli.cartridge);
         if (searchNetwork)
@@ -459,8 +465,17 @@ namespace ewr::cli {
         }
         else if (!searchNetwork)
         {
+            const bool denied = std::any_of(interfaces.begin(), interfaces.end(),
+                                            [](const ewr::usb::InterfaceInfo& iface) { return iface.accessDenied; });
+
             std::cout << (netGateway ? "it answers SNMP, but returned no device ID."
+                          : denied   ? "found one, but this user is not allowed to open it."
                                      : "no answer (printer off, unplugged, or driver limitation).") << std::endl;
+            if (denied)
+                std::cerr << "[!] Raw USB access needs permission: run ewr with sudo, or install the .deb or .rpm\n"
+                             "    package on Linux, whose udev rule gives it to you." << std::endl;
+            else if (!netGateway && interfaces.empty() && cli.assumeYes && !cli.json)
+                std::cout << "[i] --yes does not search the network: pass --ip <address> for a printer there." << std::endl;
         }
 
         // Composite devices expose several interfaces and only one of them is
@@ -692,5 +707,18 @@ namespace ewr::cli {
 
 int main(int argc, char* argv[])
 {
-    return ewr::cli::Run(argc, argv);
+    // A --json caller is owed its result line whatever went wrong, and a person
+    // a sentence instead of an abort.
+    try
+    {
+        return ewr::cli::Run(argc, argv);
+    }
+    catch (const std::exception& error)
+    {
+        std::cerr << "\n[ERROR] EWR stopped on an unexpected error: " << error.what() << std::endl;
+        std::cerr << "        Check ewr_trace.log to see how far the run got." << std::endl;
+        ewr::cli::JsonHello({});
+        ewr::cli::JsonFail("failed", error.what());
+        return ewr::cli::FinishRun(1);
+    }
 }

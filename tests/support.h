@@ -988,13 +988,19 @@ public:
 
     std::string QueryDeviceId(std::size_t ordinal) override
     {
+        if (silentIds.count(ordinal))
+            return std::string();
         return name_ + " id " + std::to_string(ordinal);
     }
+
+    bool AccessDenied(std::size_t ordinal) const override { return denied.count(ordinal) != 0; }
 
     std::string DescribeOpenFailure(bool) override { return name_ + " could not open."; }
 
     FakeTransport transport;
     std::vector<std::size_t> opened;
+    std::set<std::size_t> silentIds;
+    std::set<std::size_t> denied;
     int closes = 0;
     int softResets = 0;
     int enumerations = 0;

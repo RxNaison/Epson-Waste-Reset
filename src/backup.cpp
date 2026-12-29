@@ -64,6 +64,17 @@ namespace ewr {
             return (it != object.end() && it->is_string()) ? it->get<std::string>() : std::string();
         }
 
+        // Only a number that fits; anything else is `fallback`.
+        int IntOr(const nlohmann::json& object, const char* key, int fallback)
+        {
+            const auto it = object.find(key);
+            if (it == object.end() || !it->is_number_integer())
+                return fallback;
+
+            const auto value = it->get<long long>();
+            return (value >= 0 && value <= 0xFFFF) ? static_cast<int>(value) : fallback;
+        }
+
         bool ParseJson(const std::string& text, Backup& out, std::string& error)
         {
             nlohmann::json root;
@@ -83,8 +94,13 @@ namespace ewr {
                 return false;
             }
 
-            const int version = root.value("version", 0);
-            if (version < 1 || version > kFormatVersion)
+            const int version = IntOr(root, "version", 0);
+            if (version < 1)
+            {
+                error = "The backup does not say which format version it is in.";
+                return false;
+            }
+            if (version > kFormatVersion)
             {
                 error = "The backup was written in format version " + std::to_string(version)
                       + ", which this EWR does not read. Use the EWR that wrote it, or a newer one.";
@@ -107,7 +123,7 @@ namespace ewr {
                 out.serial = StringOr(*printer, "serial");
             }
 
-            const int width = root.value("address_length", 0);
+            const int width = IntOr(root, "address_length", 0);
             out.addressLength = (width == 1 || width == 2) ? static_cast<uint8_t>(width) : 0;
 
             const auto bytes = root.find("bytes");
@@ -310,7 +326,7 @@ namespace ewr {
         root["bytes"] = std::move(bytes);
         root["complete"] = backup.Complete();
 
-        return root.dump(2) + "\n";
+        return root.dump(2, ' ', false, nlohmann::ordered_json::error_handler_t::replace) + "\n";
     }
 
     bool backup::Parse(const std::string& text, Backup& out, std::string& error)

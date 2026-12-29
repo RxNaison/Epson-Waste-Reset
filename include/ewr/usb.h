@@ -21,6 +21,8 @@ namespace ewr::usb {
         std::string path;
         // Printer-class interfaces only; empty when nothing answered.
         std::string deviceId;
+        // The system did not let this process open it (Linux and macOS).
+        bool accessDenied = false;
     };
 
 } // namespace ewr::usb

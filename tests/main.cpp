@@ -233,6 +233,11 @@ void test_c_abi_offers_what_a_jig_model_can_do();
 void test_snmp_command_is_never_sent_twice();
 void test_json_overrides_have_one_shape();
 void test_database_refuses_write_numbers_that_do_not_fit();
+void test_lost_read_back_after_the_alternate_key_is_no_success();
+void test_status_reply_cut_between_fields_is_truncated();
+void test_backup_with_wrong_types_is_refused_not_thrown();
+void test_json_survives_text_that_is_not_utf8();
+void test_c_abi_refuses_a_missing_answer_before_the_printer();
 
 int main()
 {
@@ -472,6 +477,11 @@ int main()
     test_snmp_command_is_never_sent_twice();
     test_json_overrides_have_one_shape();
     test_database_refuses_write_numbers_that_do_not_fit();
+    test_lost_read_back_after_the_alternate_key_is_no_success();
+    test_status_reply_cut_between_fields_is_truncated();
+    test_backup_with_wrong_types_is_refused_not_thrown();
+    test_json_survives_text_that_is_not_utf8();
+    test_c_abi_refuses_a_missing_answer_before_the_printer();
 
     std::cout << "\n----------------------------------------" << std::endl;
     if (g_failures == 0)

@@ -78,6 +78,14 @@ namespace ewr::usb {
         // "" when the candidate's class cannot answer.
         virtual std::string QueryDeviceId(std::size_t ordinal) = 0;
 
+        // Whether the system refused to open candidate `ordinal` for lack of
+        // permission, on any attempt so far.
+        virtual bool AccessDenied(std::size_t ordinal) const
+        {
+            (void)ordinal;
+            return false;
+        }
+
         // No candidate opened at all: writes the trace diagnosis, emits the
         // user-facing hints (busy Status Monitor, sudo, ...), returns the error.
         virtual std::string DescribeOpenFailure(bool payloadRun) = 0;

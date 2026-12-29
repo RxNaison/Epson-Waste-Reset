@@ -158,6 +158,15 @@ namespace ewr {
                 return members_[slot.member].backend->QueryDeviceId(slot.local);
             }
 
+            bool AccessDenied(std::size_t ordinal) const override
+            {
+                if (ordinal >= slots_.size())
+                    return false;
+
+                const Slot& slot = slots_[ordinal];
+                return members_[slot.member].backend->AccessDenied(slot.local);
+            }
+
             std::string DescribeOpenFailure(bool payloadRun) override
             {
                 if (activeMember_ >= members_.size())

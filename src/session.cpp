@@ -69,7 +69,7 @@ namespace ewr {
             return blocker;
         }
 
-        // Same reasoning for a report that stopped mid-field: the error entry
+        // Same reasoning for a report that stopped short: the error entry
         // may be one of the fields that never arrived. An incomplete report
         // without an error is not a report without an error.
         if (status.valid && status.truncated && !status.hasError)
@@ -77,7 +77,7 @@ namespace ewr {
             Blocker blocker;
             blocker.errorName = "INCOMPLETE STATUS REPORT";
             blocker.explanation =
-                "The printer's status report ended mid-field, so the error entry may simply\n"
+                "The printer's status report ended early, so the error entry may simply\n"
                 "    be part of what never arrived. Running EWR again - on the interface that\n"
                 "    answers cleanly - gives a trustworthy check.";
             return blocker;
@@ -1156,6 +1156,7 @@ namespace ewr {
         // A byte that moved to a third value is not a dropped write.
         bool triedAlternateKey = run.exec.alternateKeyUsed;
         bool primaryKeyTaken = false;
+        size_t unconfirmed = 0;
         if (out.verifyMismatches > 0 && out.verifyUnchanged == out.verifyMismatches && !triedAlternateKey
             && !m_model.wkey1.empty() && m_model.wkey1.size() == m_model.wkey.size())
         {
@@ -1198,7 +1199,26 @@ namespace ewr {
                 if (flow.commit)
                     out.committed = RunCommit(alternateOptions);
 
+                const ResetOutcome first = out;
                 VerifyReadBack(flow, handlers, out);
+
+                // A byte the first pass left unwritten and this read-back did
+                // not reach is still unwritten as far as anyone knows.
+                unconfirmed = CountUnconfirmed(flow, first.after, out.after);
+                if (unconfirmed > 0)
+                {
+                    if (out.verificationRan)
+                    {
+                        out.verifyUnread -= std::min(out.verifyUnread, unconfirmed);
+                    }
+                    else
+                    {
+                        out.after = first.after;
+                        out.verificationRan = true;
+                        out.verifyUnread = first.verifyUnread;
+                    }
+                    out.verifyMismatches += unconfirmed;
+                }
 
                 // Every write is acknowledged either way here: only the
                 // read-back says the alternate keyword worked.
@@ -1210,7 +1230,14 @@ namespace ewr {
             }
         }
 
-        if (out.verifyMismatches > 0)
+        if (unconfirmed > 0)
+        {
+            out.success = false;
+            out.error = "The writes with the model's first keyword did not stick, and after the second try with"
+                        " the alternate one " + std::to_string(unconfirmed) + " " + flow.counterNoun
+                        + "(s) could not be read back. The reset is not confirmed: run EWR again to check.";
+        }
+        else if (out.verifyMismatches > 0)
         {
             out.success = false;
             out.error = std::string(m_model.jig ? "Every write read back as written in its session, but "
@@ -1229,6 +1256,24 @@ namespace ewr {
 
         out.phase = ResetPhase::Done;
         return out;
+    }
+
+    size_t Session::CountUnconfirmed(const ResetFlow& flow, const StateSnapshot& first, const StateSnapshot& second)
+    {
+        size_t count = 0;
+        for (const auto& entry : first.values)
+        {
+            const auto expected = std::find(flow.verifyAddresses.begin(), flow.verifyAddresses.end(), entry.first);
+            const size_t at = static_cast<size_t>(expected - flow.verifyAddresses.begin());
+            if (entry.second < 0 || at >= flow.verifyValues.size() || entry.second == flow.verifyValues[at])
+                continue;
+
+            const bool read = second.available
+                && std::any_of(second.values.begin(), second.values.end(), [&entry](const auto& value)
+                               { return value.first == entry.first && value.second >= 0; });
+            count += read ? 0 : 1;
+        }
+        return count;
     }
 
     void Session::VerifyReadBack(const ResetFlow& flow, const ResetHandlers& handlers, ResetOutcome& out)

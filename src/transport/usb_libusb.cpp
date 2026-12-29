@@ -21,6 +21,7 @@
 #include <memory>
 #include <mutex>
 #include <ostream>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -278,11 +279,13 @@ namespace ewr {
             return candidates;
         }
 
-        bool OpenCandidate(const LibusbCandidate& cand, OpenInterface& open)
+        // `error` is libusb's code for the step that failed.
+        bool OpenCandidate(const LibusbCandidate& cand, OpenInterface& open, int& error)
         {
             if (cand.preopened)
             {
-                if (libusb_claim_interface(cand.preopened, cand.interfaceNumber) < 0)
+                error = libusb_claim_interface(cand.preopened, cand.interfaceNumber);
+                if (error < 0)
                 {
                     log::Log(log::Level::Warning, log::Stage::Detect, "usb.claim_failed",
                              "[!] Failed to claim USB interface " + std::to_string(cand.interfaceNumber) + ".");
@@ -296,7 +299,8 @@ namespace ewr {
             }
 
             libusb_device_handle* handle = nullptr;
-            if (libusb_open(cand.device, &handle) != 0)
+            error = libusb_open(cand.device, &handle);
+            if (error != 0)
                 return false;
 
             bool detached = false;
@@ -308,7 +312,8 @@ namespace ewr {
                     detached = true;
             }
 
-            if (libusb_claim_interface(handle, cand.interfaceNumber) < 0)
+            error = libusb_claim_interface(handle, cand.interfaceNumber);
+            if (error < 0)
             {
                 log::Log(log::Level::Warning, log::Stage::Detect, "usb.claim_failed",
                          "[!] Failed to claim USB interface " + std::to_string(cand.interfaceNumber) + ".");
@@ -351,15 +356,16 @@ namespace ewr {
 
         // GET_DEVICE_ID is a printer-class request, so vendor-specific
         // interfaces return "" rather than being asked.
-        std::string QueryCandidateDeviceId(const LibusbCandidate& cand, std::ostream& trace)
+        std::string QueryCandidateDeviceId(const LibusbCandidate& cand, int& openError, std::ostream& trace)
         {
             if (!cand.printerClass)
                 return "";
 
             OpenInterface open;
-            if (!OpenCandidate(cand, open))
+            if (!OpenCandidate(cand, open, openError))
             {
-                trace << "[!] Device ID query: could not open/claim interface " << cand.interfaceNumber << ".\n";
+                trace << "[!] Device ID query: could not open/claim interface " << cand.interfaceNumber << " ("
+                      << libusb_error_name(openError) << ").\n";
                 return "";
             }
 
@@ -453,6 +459,7 @@ namespace ewr {
             std::vector<usb::Candidate> Enumerate() override
             {
                 candidates_.clear();
+                denied_.clear();
                 if (devices_ && deviceCount_ > 0)
                     candidates_ = CollectCandidates(devices_, deviceCount_);
 
@@ -503,9 +510,12 @@ namespace ewr {
                 if (ordinal >= candidates_.size())
                     return nullptr;
 
-                if (!OpenCandidate(candidates_[ordinal], open_))
+                int error = 0;
+                if (!OpenCandidate(candidates_[ordinal], open_, error))
                 {
-                    trace_ << "[!] Could not open/claim interface " << candidates_[ordinal].interfaceNumber << ".\n";
+                    NoteOpenError(ordinal, error);
+                    trace_ << "[!] Could not open/claim interface " << candidates_[ordinal].interfaceNumber << " ("
+                           << libusb_error_name(error) << ").\n";
                     return nullptr;
                 }
 
@@ -533,8 +543,16 @@ namespace ewr {
 
             std::string QueryDeviceId(std::size_t ordinal) override
             {
-                return (ordinal < candidates_.size()) ? QueryCandidateDeviceId(candidates_[ordinal], trace_) : std::string();
+                if (ordinal >= candidates_.size())
+                    return std::string();
+
+                int openError = 0;
+                const std::string deviceId = QueryCandidateDeviceId(candidates_[ordinal], openError, trace_);
+                NoteOpenError(ordinal, openError);
+                return deviceId;
             }
+
+            bool AccessDenied(std::size_t ordinal) const override { return denied_.count(ordinal) != 0; }
 
             std::string DescribeOpenFailure(bool payloadRun) override
             {
@@ -555,6 +573,21 @@ namespace ewr {
 #endif
                 }
 
+#if !defined(_WIN32) && !defined(__ANDROID__)
+                if (!denied_.empty())
+                {
+                    // The payload run has said so above, in its own words.
+                    if (!payloadRun)
+                        log::Log(log::Level::Warning, log::Stage::Detect, "usb.access_denied",
+                                 "[!] Found an Epson device, but this user is not allowed to open it. Run ewr with sudo"
+#ifdef __linux__
+                                 ",\n    or install the .deb or .rpm package: its udev rule gives you access"
+#endif
+                                 ".");
+                    return "No permission to open the printer's USB device.";
+                }
+#endif
+
                 return "Could not claim any Epson USB interface.";
             }
 
@@ -564,6 +597,19 @@ namespace ewr {
                 std::ostringstream text;
                 text << std::hex << std::setfill('0') << std::setw(4) << pid;
                 return text.str();
+            }
+
+            // On Windows an interface another driver owns is refused with the
+            // same code, and there is no permission to ask for.
+            void NoteOpenError(std::size_t ordinal, int error)
+            {
+#ifdef _WIN32
+                (void)ordinal;
+                (void)error;
+#else
+                if (error == LIBUSB_ERROR_ACCESS)
+                    denied_.insert(ordinal);
+#endif
             }
 
             static std::string SummarizePath(const LibusbCandidate& cand)
@@ -580,6 +626,8 @@ namespace ewr {
             ssize_t deviceCount_ = 0;
             std::vector<libusb_device_handle*> wrapped_;
             std::vector<libusb_device*> wrappedDevices_;
+            // Ordinals the system refused to open for lack of permission.
+            std::set<std::size_t> denied_;
             std::vector<LibusbCandidate> candidates_;
             OpenInterface open_;
             std::unique_ptr<LibusbTransport> transport_;

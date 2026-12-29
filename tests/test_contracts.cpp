@@ -871,3 +871,51 @@ void test_json_overrides_have_one_shape()
     for (const auto& entry : fromMaintenance)
         CHECK(entry.size() == 5);
 }
+
+// A folder named in a Windows code page reaches the events as raw bytes.
+void test_json_survives_text_that_is_not_utf8()
+{
+    std::cout << "[TEST] test_json_survives_text_that_is_not_utf8" << std::endl;
+
+    std::ostringstream out;
+    ewr::json::Emitter emitter(out);
+
+    ewr::log::Event event;
+    event.code = "session.backup_saved";
+    event.message = "C:\\\xCF\xF0\xE8\xED\xF2\xE5\xF0\\backup.json";
+    event.fields = { { "path", event.message } };
+    emitter.Event(event);
+
+    const nlohmann::json line = nlohmann::json::parse(out.str());
+    CHECK(line["code"] == "session.backup_saved");
+    CHECK(line["fields"]["path"].get<std::string>().find("backup.json") != std::string::npos);
+}
+
+// Learning after a reset that there was nowhere to put its answer is too late.
+void test_c_abi_refuses_a_missing_answer_before_the_printer()
+{
+    std::cout << "[TEST] test_c_abi_refuses_a_missing_answer_before_the_printer" << std::endl;
+
+    ewr_session* session = nullptr;
+    const int opened = ewr_session_open_network("database.json", "192.0.2.1", &session);
+    if (opened == EWR_ERR_ANOTHER_RUN)
+    {
+        std::cout << "  [skip] another EWR run holds the printer" << std::endl;
+        return;
+    }
+    CHECK(opened == EWR_OK);
+
+    // 192.0.2.1 never answers: had any of these asked it, they would end in
+    // another error, and only after its timeout.
+    CHECK(ewr_reset(session, "R220", 0, nullptr) == EWR_ERR_INVALID_ARGUMENT);
+    CHECK(std::string(ewr_session_last_error(session)).find("out_json") != std::string::npos);
+    CHECK(ewr_read_status(session, "R220", nullptr) == EWR_ERR_INVALID_ARGUMENT);
+
+    // A refused call leaves no stale pointer to free.
+    char stale = 0;
+    char* json = &stale;
+    CHECK(ewr_plan(session, "NoSuchModel", 0, &json) != EWR_OK);
+    CHECK(json == nullptr);
+
+    ewr_session_close(session);
+}

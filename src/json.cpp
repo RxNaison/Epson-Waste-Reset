@@ -419,10 +419,13 @@ namespace ewr {
         // so this is about the merge order, not the printed order.
         envelope.update(line);
 
+        // A path or a printer's text need not be UTF-8: a byte that is not
+        // becomes U+FFFD instead of a throw in the middle of a write.
+        //
         // dump() escapes and never emits a raw newline, so one object per line
         // holds. A flush per line: a caller reading the pipe live is the point
         // of the mode.
-        m_out << envelope.dump() << "\n" << std::flush;
+        m_out << envelope.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace) << "\n" << std::flush;
     }
 
     void json::Emitter::Hello(const std::string& ewrVersion,

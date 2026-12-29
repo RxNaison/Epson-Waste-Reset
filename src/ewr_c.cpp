@@ -33,6 +33,13 @@
 
 namespace {
 
+    // Text from a printer or a file name need not be UTF-8, and a throw here
+    // would report a finished write as a failure.
+    std::string Dump(const nlohmann::json& value)
+    {
+        return value.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+    }
+
     // Callers get their own copy of everything; nothing they hold points into
     // EWR's memory except where the header says so.
     char* DuplicateString(const std::string& text)
@@ -127,7 +134,7 @@ struct ewr_session
         if (!eventCallback)
             return;
 
-        const std::string fields = nlohmann::json(event.fields).dump();
+        const std::string fields = Dump(event.fields);
 
         ewr_event out;
         out.size = sizeof(ewr_event);
@@ -211,12 +218,27 @@ namespace {
         }
     }
 
-    int Deliver(ewr_session* session, const nlohmann::json& payload, char** out)
+    // The same for a call that answers in JSON. A missing place to put the
+    // answer is refused here, before the printer is touched, not after.
+    template <typename Work>
+    int Guard(ewr_session* session, char** out, Work work)
     {
-        if (!out)
+        if (!session)
             return EWR_ERR_INVALID_ARGUMENT;
 
-        *out = DuplicateString(payload.dump());
+        if (!out)
+        {
+            session->Fail("out_json is NULL. Nothing was done.");
+            return EWR_ERR_INVALID_ARGUMENT;
+        }
+
+        *out = nullptr;
+        return Guard(session, work);
+    }
+
+    int Deliver(ewr_session* session, const nlohmann::json& payload, char** out)
+    {
+        *out = DuplicateString(Dump(payload));
         if (!*out)
         {
             session->Fail("Out of memory.");
@@ -307,7 +329,7 @@ namespace {
             if (!session->blockerCallback)
                 return false; // no host to ask: never assume consent
 
-            return session->blockerCallback(ewr::json::BlockerData(blocker).dump().c_str(), session->blockerUser) != 0;
+            return session->blockerCallback(Dump(ewr::json::BlockerData(blocker)).c_str(), session->blockerUser) != 0;
         };
 
         handlers.confirmWrite = [session, target, what](const ewr::StateSnapshot& state) -> bool
@@ -317,7 +339,7 @@ namespace {
 
             nlohmann::json ask = ewr::json::StateData(target, state);
             ask["target"] = what;
-            return session->confirmCallback(ask.dump().c_str(), session->confirmUser) != 0;
+            return session->confirmCallback(Dump(ask).c_str(), session->confirmUser) != 0;
         };
 
         // Unset keeps ABI 2's behavior: nothing is gated on a backup.
@@ -434,7 +456,7 @@ namespace {
         {
             if (!session->blockerCallback)
                 return false;
-            return session->blockerCallback(ewr::json::BlockerData(blocker).dump().c_str(), session->blockerUser) != 0;
+            return session->blockerCallback(Dump(ewr::json::BlockerData(blocker)).c_str(), session->blockerUser) != 0;
         };
         handlers.confirm = [session, &target, named, &request](const ewr::StateSnapshot& state,
                                                               const std::string& route) -> bool
@@ -447,7 +469,7 @@ namespace {
                 ask["printer"] = ewr::json::Status(state.status);
             ask["target"] = ewr::ToString(request.action);
             ask["route"] = route;
-            return session->confirmCallback(ask.dump().c_str(), session->confirmUser) != 0;
+            return session->confirmCallback(Dump(ask).c_str(), session->confirmUser) != 0;
         };
 
         ewr::Maintenance maintenance(session->Gateway(), named ? &target : nullptr, ewr::log::Default(),
@@ -691,7 +713,7 @@ int ewr_database_check(const char* path, char** out_json)
 
         const nlohmann::json payload = { { "models", db.Models().size() },
                                          { "schema_version", schema } };
-        *out_json = DuplicateString(payload.dump());
+        *out_json = DuplicateString(Dump(payload));
         return *out_json ? EWR_OK : EWR_ERR_FAILED;
     }
     catch (...)
@@ -740,7 +762,7 @@ const char* ewr_session_last_error(ewr_session* session)
 
 int ewr_list_interfaces(ewr_session* session, char** out_json)
 {
-    return Guard(session, [&]() -> int
+    return Guard(session, out_json, [&]() -> int
     {
         if (session->RefuseOverNetwork("Listing USB interfaces"))
             return EWR_ERR_NOT_SUPPORTED;
@@ -771,7 +793,7 @@ int ewr_list_interfaces(ewr_session* session, char** out_json)
 
 int ewr_detect_model(ewr_session* session, char** out_json)
 {
-    return Guard(session, [&]() -> int
+    return Guard(session, out_json, [&]() -> int
     {
         const ewr::DeviceIdQueryResult query = session->QueryDeviceId();
         if (!query.found)
@@ -799,12 +821,8 @@ int ewr_detect_model(ewr_session* session, char** out_json)
 
 int ewr_discover_network(ewr_session* session, char** out_json)
 {
-    return Guard(session, [&]() -> int
+    return Guard(session, out_json, [&]() -> int
     {
-        // Before two seconds of listening, not after.
-        if (!out_json)
-            return EWR_ERR_INVALID_ARGUMENT;
-
         std::string error;
         std::ostringstream searchTrace;
         const std::vector<ewr::NetworkPrinter> found =
@@ -839,7 +857,7 @@ int ewr_discover_network(ewr_session* session, char** out_json)
 
 int ewr_list_models(ewr_session* session, char** out_json)
 {
-    return Guard(session, [&]() -> int
+    return Guard(session, out_json, [&]() -> int
     {
         if (session->database.IsEmpty())
         {
@@ -864,7 +882,7 @@ int ewr_list_models(ewr_session* session, char** out_json)
 
 int ewr_plan(ewr_session* session, const char* model, int ink, char** out_json)
 {
-    return Guard(session, [&]() -> int
+    return Guard(session, out_json, [&]() -> int
     {
         ewr::DbPrinterModel target;
         const int found = ResolveModel(session, model, target);
@@ -907,7 +925,7 @@ int ewr_plan(ewr_session* session, const char* model, int ink, char** out_json)
 
 int ewr_read_status(ewr_session* session, const char* model, char** out_json)
 {
-    return Guard(session, [&]() -> int
+    return Guard(session, out_json, [&]() -> int
     {
         ewr::DbPrinterModel target;
         const int found = ResolveModel(session, model, target);
@@ -929,7 +947,7 @@ int ewr_read_status(ewr_session* session, const char* model, char** out_json)
 
 int ewr_dump(ewr_session* session, const char* model, char** out_json)
 {
-    return Guard(session, [&]() -> int
+    return Guard(session, out_json, [&]() -> int
     {
         ewr::DbPrinterModel target;
         const int found = ResolveModel(session, model, target);
@@ -986,7 +1004,7 @@ int ewr_dump(ewr_session* session, const char* model, char** out_json)
 
 int ewr_reset(ewr_session* session, const char* model, int ink, char** out_json)
 {
-    return Guard(session, [&]() -> int
+    return Guard(session, out_json, [&]() -> int
     {
         ewr::DbPrinterModel target;
         const int found = ResolveModel(session, model, target);
@@ -1031,13 +1049,13 @@ int ewr_reset(ewr_session* session, const char* model, int ink, char** out_json)
 
 int ewr_restore(ewr_session* session, const char* model, const char* file_contents, char** out_json)
 {
-    return Guard(session, [&]() -> int { return RunRestore(session, model, file_contents, false, out_json); });
+    return Guard(session, out_json, [&]() -> int { return RunRestore(session, model, file_contents, false, out_json); });
 }
 
 int ewr_restore_all(ewr_session* session, const char* model, const char* dump_contents,
                     int allow_unmapped, char** out_json)
 {
-    return Guard(session, [&]() -> int
+    return Guard(session, out_json, [&]() -> int
     {
 #ifdef EWR_RESTORE_ALL
         if (allow_unmapped != 1)
@@ -1059,7 +1077,7 @@ int ewr_restore_all(ewr_session* session, const char* model, const char* dump_co
 
 int ewr_read_info(ewr_session* session, const char* model, char** out_json)
 {
-    return Guard(session, [&]() -> int
+    return Guard(session, out_json, [&]() -> int
     {
         ewr::DbPrinterModel target;
         const bool named = model && *model;
@@ -1086,7 +1104,7 @@ int ewr_read_info(ewr_session* session, const char* model, char** out_json)
 int ewr_head_clean(ewr_session* session, const char* model, const char* level, int group,
                    int power, int print_data, char** out_json)
 {
-    return Guard(session, [&]() -> int
+    return Guard(session, out_json, [&]() -> int
     {
         if (group < EWR_CLEAN_ALL || group > EWR_CLEAN_COLOR)
         {
@@ -1107,7 +1125,7 @@ int ewr_head_clean(ewr_session* session, const char* model, const char* level, i
 
 int ewr_nozzle_check(ewr_session* session, const char* model, int variant, char** out_json)
 {
-    return Guard(session, [&]() -> int
+    return Guard(session, out_json, [&]() -> int
     {
         ewr::MaintenanceRequest request;
         request.action = ewr::MaintenanceAction::NozzleCheck;

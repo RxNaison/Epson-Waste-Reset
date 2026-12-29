@@ -45,6 +45,8 @@ reload='if command -v udevadm >/dev/null 2>&1; then
 fi'
 
 mkdir -p "$tool/DEBIAN"
+# libcurl4t64: the 64-bit time_t transition renamed it, and on armhf the new
+# package does not provide the old name.
 cat > "$tool/DEBIAN/control" <<EOF
 Package: ewr
 Version: $version
@@ -53,7 +55,7 @@ Maintainer: EWR <https://github.com/RxNaison/Epson-Waste-Reset>
 Homepage: https://github.com/RxNaison/Epson-Waste-Reset
 Section: utils
 Priority: optional
-Depends: libc6 (>= 2.31), libstdc++6, libcurl4
+Depends: libc6 (>= 2.31), libstdc++6, libcurl4 | libcurl4t64
 Description: $summary
  $description
 EOF
@@ -64,16 +66,22 @@ rm -rf "$tool/DEBIAN"
 
 # ---- .rpm ---------------------------------------------------------------------
 # A spec that installs the staged tree as it is.
+#
+# rpmbuild finds the library dependencies by itself. The one it must not keep is
+# Debian's own symbol version, CURL_OPENSSL_4: no rpm distribution provides it,
+# and libcurl.so.4 alone is what every one of them has, whatever its package is
+# called.
 rpmtop="$work/rpm"
 mkdir -p "$rpmtop"/{BUILD,RPMS,SPECS,SRPMS,SOURCES}
 cat > "$rpmtop/SPECS/ewr.spec" <<EOF
+%global __requires_exclude CURL_OPENSSL_4
+
 Name: ewr
 Version: $version
 Release: 1
 Summary: $summary
 License: Apache-2.0
 URL: https://github.com/RxNaison/Epson-Waste-Reset
-Requires: libcurl
 
 %description
 $description

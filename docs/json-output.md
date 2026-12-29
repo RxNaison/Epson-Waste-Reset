@@ -319,7 +319,10 @@ acknowledge every write and keep its old values, so the read-back that follows
 has the last word: when a byte reads back with anything but the value written,
 the run ends `ok: false` with `error_code: "write_unverified"`, `phase: "done"`
 and the count in `verification.mismatches`. A byte that does not answer the
-read-back (`verification.unread`) leaves the verdict to the writes.
+read-back (`verification.unread`) leaves the verdict to the writes. The one
+exception is a byte that a first read-back found unwritten: when the check after
+the second try with the alternate keyword (below) does not reach it, it stays a
+mismatch.
 
 `verification.unchanged` (from 1.6) counts the mismatches that still hold the
 value the preflight read: the printer acknowledged the write and dropped it.

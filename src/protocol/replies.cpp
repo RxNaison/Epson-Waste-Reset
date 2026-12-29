@@ -191,6 +191,8 @@ namespace ewr {
         // 2-byte little-endian struct length, then [header, size, data] fields.
         const size_t declared = payload[bodyStart] | (static_cast<size_t>(payload[bodyStart + 1]) << 8);
         const size_t end = std::min(bodyStart + 2 + declared, payload.size());
+        // Also when the cut fell between two fields and the rest parses clean.
+        status.truncated = bodyStart + 2 + declared > payload.size();
 
         size_t fieldsDecoded = 0;
 

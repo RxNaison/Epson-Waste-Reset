@@ -237,6 +237,7 @@ namespace ewr {
                 info.interfaceNumber = cand.interfaceNumber;
                 info.path = cand.path;
                 info.deviceId = backend.QueryDeviceId(cand.ordinal);
+                info.accessDenied = info.deviceId.empty() && backend.AccessDenied(cand.ordinal);
 
                 if (!info.deviceId.empty())
                 {

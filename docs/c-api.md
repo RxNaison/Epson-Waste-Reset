@@ -53,6 +53,8 @@ The point of this API is that a newer EWR does not mean a rewrite.
 - `ewr_dump` fills its JSON *and* returns `EWR_ERR_INCOMPLETE_DUMP` when any
   byte went unread. The bytes are yours either way; the code says they are not
   a backup.
+- **A NULL `out_json` is refused before the printer is touched**, with
+  `EWR_ERR_INVALID_ARGUMENT`.
 - **Acknowledged is not applied.** A printer can answer every write with
   `:42:OK;` and keep its old values. When the read-back after a reset or a
   restore shows any written byte with another value, the call returns

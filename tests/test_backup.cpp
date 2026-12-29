@@ -687,3 +687,38 @@ void test_session_restore_all_runs_only_on_the_same_unit()
         CHECK(gw.resetCalls == 0);
     }
 }
+
+// A hand-edited file is an answer to the user, never an exception.
+void test_backup_with_wrong_types_is_refused_not_thrown()
+{
+    std::cout << "[TEST] test_backup_with_wrong_types_is_refused_not_thrown" << std::endl;
+
+    const ewr::DbPrinterModel model = MakeSessionModel();
+    ewr::Backup backup;
+    backup.model = model.name;
+    backup.bytes = { { 0x0C, 0x12 } };
+    const nlohmann::json good = nlohmann::json::parse(ewr::backup::ToJson(backup));
+
+    ewr::Backup out;
+    std::string error;
+    CHECK(ewr::backup::Parse(good.dump(), out, error));
+
+    for (const nlohmann::json& bad : { nlohmann::json("1"), nlohmann::json(nullptr), nlohmann::json(1.5),
+                                       nlohmann::json(99999999999LL), nlohmann::json::array() })
+    {
+        nlohmann::json file = good;
+        file["version"] = bad;
+        error.clear();
+        CHECK(!ewr::backup::Parse(file.dump(), out, error));
+        CHECK(!error.empty());
+
+        // The width is optional: what cannot be read counts as not given.
+        file = good;
+        file["address_length"] = bad;
+        CHECK(ewr::backup::Parse(file.dump(), out, error));
+    }
+
+    // Text that is not UTF-8 costs its own characters, not the backup.
+    backup.deviceId = "MDL:\xC4\xE5;";
+    CHECK(ewr::backup::Parse(ewr::backup::ToJson(backup), out, error));
+}

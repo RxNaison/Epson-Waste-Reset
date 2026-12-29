@@ -1,4 +1,10 @@
 cmake_minimum_required(VERSION 3.15)
+
+# Without a target, a macOS build runs only on the version it was built on:
+# 1.6.2 asked for macOS 26. 11 is the first one on Apple Silicon. Before
+# project(), which is where CMake reads it.
+set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Oldest macOS the build runs on")
+
 # C is here for tests/c_header_check.c: the C ABI header has to keep
 # compiling as C, and only a C compiler can say so.
 project(EWR VERSION 1.6.2 LANGUAGES CXX C)

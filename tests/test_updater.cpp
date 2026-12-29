@@ -185,6 +185,8 @@ void test_updater_database_payload_validation()
     CHECK(!ewr::update::ValidateDatabase(path, ewr::kMaxSupportedDatabaseSchema));
     write(R"({"L222": {"rkey": 8}})");
     CHECK(!ewr::update::ValidateDatabase(path, ewr::kMaxSupportedDatabaseSchema));
+    write(R"({"models": {"L222": {"wkey": null}, "L223": {"wkey": 7}, "L224": {"wkey": ""}}})");
+    CHECK(!ewr::update::ValidateDatabase(path, ewr::kMaxSupportedDatabaseSchema));
 
     fs::remove(path);
     CHECK(!ewr::update::ValidateDatabase("no_such_file.json", ewr::kMaxSupportedDatabaseSchema));

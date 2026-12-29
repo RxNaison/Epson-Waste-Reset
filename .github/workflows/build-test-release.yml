@@ -64,6 +64,8 @@ jobs:
             os: ubuntu-latest
             container: debian:bullseye
             cmake_args: -DEWR_BUNDLED_LIBUSB=ON
+            deb_arch: amd64
+            rpm_arch: x86_64
           - name: linux-aarch64
             os: ubuntu-24.04-arm
             container: debian:bullseye
@@ -73,6 +75,8 @@ jobs:
             container: debian:bullseye
             cross: armhf
             cmake_args: -DEWR_BUNDLED_LIBUSB=ON -DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/linux-armhf.cmake
+            deb_arch: armhf
+            rpm_arch: armv7hl
           - name: windows-x64
             os: windows-latest
           - name: windows-arm64
@@ -91,7 +95,7 @@ jobs:
         echo 'deb http://archive.debian.org/debian-security bullseye-security main' >> /etc/apt/sources.list
         apt-get update
         apt-get install -y --no-install-recommends build-essential cmake git pkg-config file ca-certificates \
-          libcurl4-openssl-dev
+          libcurl4-openssl-dev dpkg-dev rpm
         if [ "${{ matrix.cross }}" = "armhf" ]; then
           dpkg --add-architecture armhf
           apt-get update
@@ -134,6 +138,24 @@ jobs:
         lipo -info ewr
         lipo -info ewr | grep -q x86_64
         lipo -info ewr | grep -q arm64
+        # Once per architecture: the oldest macOS it starts on.
+        otool -l ewr | grep minos
+        if otool -l ewr | awk '$1 == "minos" { print $2 }' | grep -v '^11\.0$'; then
+          echo "::error::ewr is not built for macOS 11.0"
+          exit 1
+        fi
+
+    - name: Build the packages (Linux)
+      if: matrix.deb_arch
+      run: bash packaging/linux/build-packages.sh 0.0.0 "${{ matrix.deb_arch }}" "${{ matrix.rpm_arch }}" packages
+
+    - name: Hand the packages to the install check
+      if: matrix.deb_arch
+      uses: actions/upload-artifact@v4
+      with:
+        name: packages-${{ matrix.name }}
+        path: packages
+        retention-days: 1
 
     - name: Publish test summary
       if: always()
@@ -142,6 +164,50 @@ jobs:
         echo "## Test summary for ${{ matrix.name }}" >> $GITHUB_STEP_SUMMARY
         echo "- **Runner OS**: ${{ runner.os }}" >> $GITHUB_STEP_SUMMARY
         echo "- **Status**: ${{ job.status }}" >> $GITHUB_STEP_SUMMARY
+
+  # The packages are built on Debian bullseye, so what they ask for is checked
+  # where people install them: v1.6.2's .rpm needed a libcurl only Debian has.
+  install-packages:
+    name: Install the package (${{ matrix.name }})
+    needs: [build-and-test]
+    runs-on: ubuntu-latest
+    container: ${{ matrix.container }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: fedora
+            container: fedora:latest
+            packages: linux-x86_64
+            install: dnf install -y ./packages/*.rpm
+          - name: opensuse
+            container: opensuse/tumbleweed
+            packages: linux-x86_64
+            install: zypper --non-interactive install --allow-unsigned-rpm ./packages/*.rpm
+          - name: debian-13
+            container: debian:trixie
+            packages: linux-x86_64
+            install: apt-get update && apt-get install -y ./packages/*.deb
+          # Simulated: that apt can resolve it is the point, not that it runs.
+          - name: debian-13-armhf
+            container: debian:trixie
+            packages: linux-armhf
+            install: dpkg --add-architecture armhf && apt-get update && apt-get install -s ./packages/*.deb
+            simulated: true
+
+    steps:
+    - name: Take the packages
+      uses: actions/download-artifact@v4
+      with:
+        name: packages-${{ matrix.packages }}
+        path: packages
+
+    - name: Install
+      run: ${{ matrix.install }}
+
+    - name: Run the installed ewr
+      if: ${{ !matrix.simulated }}
+      run: ewr --help
 
   android:
     name: Build (android)
@@ -171,7 +237,7 @@ jobs:
 
   release:
     name: Publish draft release (${{ matrix.name }})
-    needs: [verify-version, build-and-test]
+    needs: [verify-version, build-and-test, install-packages]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ${{ matrix.os }}
     container: ${{ matrix.container }}

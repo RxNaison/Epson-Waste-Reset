@@ -23,14 +23,33 @@ jobs:
       - name: Rebuild database.json from upstream sources
         run: python scripts/build_db.py build
 
-      - name: Commit only if something new turned up
+      - name: See whether something new turned up
+        id: changes
         run: |
           if git diff --quiet -- database.json; then
             echo "Nothing new upstream this week; no commit."
+            echo "found=false" >> "$GITHUB_OUTPUT"
           else
-            git config user.name "ewr-database-bot"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add database.json
-            git commit -m "database: weekly upstream refresh (automated)"
-            git push
+            echo "found=true" >> "$GITHUB_OUTPUT"
           fi
+
+      # Every copy of EWR downloads this file from main at its next start, and
+      # a push made with the workflow's own token starts no other workflow, so
+      # the tests run here or not at all.
+      - name: Test the new database
+        if: steps.changes.outputs.found == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libusb-1.0-0-dev libcurl4-openssl-dev pkg-config
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DEWR_BUILD_TESTS=ON
+          cmake --build build --parallel
+          ctest --test-dir build --output-on-failure --no-tests=error
+
+      - name: Commit the new database
+        if: steps.changes.outputs.found == 'true'
+        run: |
+          git config user.name "ewr-database-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add database.json
+          git commit -m "database: weekly upstream refresh (automated)"
+          git push

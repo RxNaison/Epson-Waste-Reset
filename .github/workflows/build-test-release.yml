@@ -119,6 +119,30 @@ jobs:
       working-directory: build
       run: ctest --output-on-failure -C Release --no-tests=error
 
+    # For trying a branch on real printers: started by hand, never a release.
+    # A tarball where the program needs its executable bit, which an artifact
+    # upload would drop.
+    - name: Pack a test build
+      if: github.event_name == 'workflow_dispatch'
+      shell: bash
+      run: |
+        mkdir -p testbuild stage/EWR
+        if [ "${{ runner.os }}" = "Windows" ]; then
+          cp ewr.exe database.json stage/EWR/
+          cp -r stage/EWR testbuild/
+        else
+          cp ewr database.json stage/EWR/
+          tar -czf "testbuild/EWR-test-${{ matrix.name }}.tar.gz" -C stage EWR
+        fi
+
+    - name: Keep the test build
+      if: github.event_name == 'workflow_dispatch'
+      uses: actions/upload-artifact@v4
+      with:
+        name: EWR-test-${{ matrix.name }}
+        path: testbuild
+        retention-days: 90
+
     # A 16 KB-page kernel refuses a binary with any segment aligned for 4 KB.
     - name: Check 16 KB page alignment (Linux)
       if: runner.os == 'Linux'
